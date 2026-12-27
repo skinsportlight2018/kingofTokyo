@@ -8,6 +8,8 @@
     <script src="https://cdn.tailwindcss.com"></script>
     <!-- Tone.js cho hiệu ứng âm thanh -->
     <script src="https://cdnjs.cloudflare.com/ajax/libs/tone/14.8.49/Tone.js"></script>
+    <!-- MQTT.js cho kết nối Online thuần tĩnh (chạy trực tiếp trên GitHub Pages, không cần Firestore) -->
+    <script src="https://cdn.jsdelivr.net/npm/mqtt@5.10.1/dist/mqtt.min.js"></script>
     <!-- Google Fonts: Bangers & Be Vietnam Pro -->
     <link rel="preconnect" href="https://fonts.googleapis.com">
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
@@ -689,44 +691,54 @@
     </div>
 
     <!-- =========================================
-         MÃ NGUỒN JAVASCRIPT (FIREBASE ONLINE + GAME ENGINE)
+         MÃ NGUỒN JAVASCRIPT (ONLINE THUẦN TĨNH CHO GITHUB PAGES + GAME ENGINE)
          ========================================= -->
-    <script type="module">
-        import { initializeApp } from "https://www.gstatic.com/firebasejs/10.12.2/firebase-app.js";
-        import { getAuth, signInAnonymously, onAuthStateChanged } from "https://www.gstatic.com/firebasejs/10.12.2/firebase-auth.js";
-        import { getFirestore, doc, getDoc, setDoc, updateDoc, onSnapshot } from "https://www.gstatic.com/firebasejs/10.12.2/firebase-firestore.js";
-
+    <script>
         /* =========================================
-           1. CẤU HÌNH FIREBASE TRỰC TIẾP (GIỐNG DECEPTION)
+           1. KẾT NỐI ONLINE THUẦN TĨNH (KHÔNG DÙNG FIRESTORE)
            ========================================= */
-        const firebaseConfig = {
-            apiKey: "AIzaSyCIOYUVSxjmVHjIFtLJp2poH102_QUK7ew",
-            authDomain: "deception-bg-355d5.firebaseapp.com",
-            projectId: "deception-bg-355d5",
-            storageBucket: "deception-bg-355d5.firebasestorage.app",
-            messagingSenderId: "576967281977",
-            appId: "1:576967281977:web:6b458060368a88205aece8",
-            measurementId: "G-E7LWKYF14N"
-        };
+        const MQTT_BROKERS = [
+            "wss://broker.emqx.io:8084/mqtt",
+            "wss://broker.hivemq.com:8884/mqtt"
+        ];
+        const ROOM_TOPIC_PREFIX = "kot_gh_v3";
 
-        const app = initializeApp(firebaseConfig);
-        const db = getFirestore(app);
-        const auth = getAuth(app);
-        let currentUser = null;
+        let mqttClient = null;
+        let currentBrokerIndex = 0;
+        let subscribedTopic = null;
+        let pendingJoinCode = null;
+        let pendingJoinNickname = null;
+        let pendingJoinTimer = null;
         let onlineReady = false;
         let autoReconnectChecked = false;
 
         const STORAGE_KEYS = {
             NAME: "kot_player_name",
-            ROOM: "kot_room_code"
+            ROOM: "kot_room_code",
+            UID: "kot_session_uid"
         };
+
+        // Tạo UID riêng theo từng tab trình duyệt (dễ test 2 tab trên cùng máy & giữ nguyên khi F5)
+        function getOrCreateSessionUid() {
+            try {
+                let uid = sessionStorage.getItem(STORAGE_KEYS.UID);
+                if (!uid) {
+                    uid = "u_" + Math.random().toString(36).slice(2, 9) + Date.now().toString(36).slice(-4);
+                    sessionStorage.setItem(STORAGE_KEYS.UID, uid);
+                }
+                return uid;
+            } catch (e) {
+                return "u_" + Math.random().toString(36).slice(2, 11);
+            }
+        }
+
+        const mySessionUid = getOrCreateSessionUid();
 
         const TURN_DURATION_MS = 40000;
         const YIELD_DURATION_MS = 15000;
 
         let mode = 'OFFLINE';
         let roomCode = null;
-        let roomUnsubscribe = null;
         let game = null;
         let offlinePlayerCount = 4;
         let soundEnabled = true;
@@ -756,29 +768,18 @@
 
         function saveRoomCode(code) {
             try {
-                if (code) localStorage.setItem(STORAGE_KEYS.ROOM, code);
+                if (code) sessionStorage.setItem(STORAGE_KEYS.ROOM, code);
             } catch (e) {}
         }
 
         function clearSavedRoomCode() {
             try {
-                localStorage.removeItem(STORAGE_KEYS.ROOM);
+                sessionStorage.removeItem(STORAGE_KEYS.ROOM);
             } catch (e) {}
         }
 
-        function getRoomDocRef(code) {
-            return doc(db, "kot_rooms", code);
-        }
-
-        function translateFirestoreError(err) {
-            if (!err) return "Đã xảy ra lỗi không xác định.";
-            if (err.code === "permission-denied") {
-                return "Bị từ chối quyền Firestore! Hãy kiểm tra Firestore Database đang ở chế độ Test mode.";
-            }
-            if (err.code === "unavailable") {
-                return "Mất kết nối mạng tới máy chủ. Vui lòng thử lại!";
-            }
-            return `Lỗi máy chủ: ${err.message || err.code}`;
+        function getRoomStateTopic(code) {
+            return `${ROOM_TOPIC_PREFIX}/${code}/state`;
         }
 
         function setOnlineButtonsLoading(isLoading, joinText = 'VÀO', createText = '✨ TẠO PHÒNG MỚI') {
@@ -815,15 +816,13 @@
             }
         }
 
-        function sanitizeForFirestore(payload) {
+        function sanitizePayload(payload) {
             return JSON.parse(JSON.stringify(payload, (k, v) => (v === undefined || Number.isNaN(v)) ? null : v));
         }
 
-        async function tryAutoReconnect(user) {
-            if (autoReconnectChecked || !user) return;
+        function checkInviteLinkOnReady() {
+            if (autoReconnectChecked) return;
             autoReconnectChecked = true;
-
-            // 1. Ưu tiên mã phòng từ link mời ?room=XXXXXX
             try {
                 const params = new URLSearchParams(window.location.search);
                 const inviteRoom = extractRoomCode(params.get('room') || '');
@@ -831,7 +830,7 @@
                     const input = document.getElementById('join-room-input');
                     if (input) input.value = inviteRoom;
                     if (loadSavedPlayerName()) {
-                        await window.joinOnlineRoom();
+                        window.joinOnlineRoom();
                     } else {
                         showToast(`🔗 Đã điền sẵn mã phòng ${inviteRoom} từ link mời! Bấm VÀO để tham gia.`, 'bg-cyan-400 text-slate-950');
                     }
@@ -839,59 +838,158 @@
                 }
             } catch (e) {}
 
-            // 2. Tự động kết nối lại phòng gần nhất nếu người chơi vẫn còn trong phòng
-            let savedRoom = null;
-            try { savedRoom = localStorage.getItem(STORAGE_KEYS.ROOM); } catch (e) {}
-            if (!savedRoom) return;
+            // Tự động kết nối lại nếu vừa F5 trong phòng
+            try {
+                const savedRoom = sessionStorage.getItem(STORAGE_KEYS.ROOM);
+                if (savedRoom && savedRoom.length >= 4) {
+                    const input = document.getElementById('join-room-input');
+                    if (input) input.value = savedRoom;
+                    window.joinOnlineRoom();
+                }
+            } catch (e) {}
+        }
+
+        function initOnlineTransport(brokerIdx = 0) {
+            if (typeof mqtt === 'undefined') {
+                setOnlineStatus('error', '🔴 Thiếu thư viện mạng');
+                setOnlineButtonsLoading(false);
+                return;
+            }
+
+            currentBrokerIndex = brokerIdx % MQTT_BROKERS.length;
+            const brokerUrl = MQTT_BROKERS[currentBrokerIndex];
+            setOnlineStatus('connecting', '🟡 Đang kết nối...');
+            setOnlineButtonsLoading(true, '⏳...', '🟡 Đang kết nối...');
+
+            if (mqttClient) {
+                try { mqttClient.end(true); } catch (e) {}
+                mqttClient = null;
+            }
+
+            let switchedOnTimeout = false;
+            const connectFallbackTimer = setTimeout(() => {
+                if (!onlineReady && !switchedOnTimeout) {
+                    switchedOnTimeout = true;
+                    initOnlineTransport(currentBrokerIndex + 1);
+                }
+            }, 6000);
 
             try {
-                const snap = await getDoc(getRoomDocRef(savedRoom));
-                if (!snap.exists()) {
-                    clearSavedRoomCode();
-                    return;
-                }
-                const data = snap.data();
-                const inLobby = Array.isArray(data.lobbyPlayers) && data.lobbyPlayers.some(p => p.uid === user.uid);
-                const inMatch = Array.isArray(data.players) && data.players.some(p => p.uid === user.uid);
-                if (inLobby || inMatch) {
-                    mode = 'ONLINE';
-                    roomCode = savedRoom;
-                    myAssignedNotified = false;
-                    subscribeToRoom(savedRoom);
-                    showToast(`🔄 Đã tự động kết nối lại phòng ${savedRoom}!`, 'bg-emerald-400 text-black');
-                } else {
-                    clearSavedRoomCode();
-                }
+                mqttClient = mqtt.connect(brokerUrl, {
+                    clientId: `kot_${mySessionUid}_${Math.random().toString(36).slice(2, 6)}`,
+                    clean: true,
+                    connectTimeout: 5000,
+                    reconnectPeriod: 2500,
+                    keepalive: 30
+                });
+
+                mqttClient.on('connect', () => {
+                    clearTimeout(connectFallbackTimer);
+                    onlineReady = true;
+                    setOnlineStatus('ready', '🟢 Sẵn sàng Online');
+                    setOnlineButtonsLoading(false);
+
+                    // Đăng ký lại kênh phòng nếu đang ở trong phòng
+                    if (mode === 'ONLINE' && roomCode) {
+                        const topic = getRoomStateTopic(roomCode);
+                        subscribedTopic = topic;
+                        mqttClient.subscribe(topic, { qos: 1 });
+                    }
+                    checkInviteLinkOnReady();
+                });
+
+                mqttClient.on('reconnect', () => {
+                    onlineReady = false;
+                    setOnlineStatus('connecting', '🟡 Đang kết nối lại...');
+                });
+
+                mqttClient.on('offline', () => {
+                    onlineReady = false;
+                    setOnlineStatus('error', '🔴 Mất mạng');
+                });
+
+                mqttClient.on('error', () => {
+                    if (!onlineReady && !switchedOnTimeout) {
+                        clearTimeout(connectFallbackTimer);
+                        switchedOnTimeout = true;
+                        initOnlineTransport(currentBrokerIndex + 1);
+                    }
+                });
+
+                mqttClient.on('message', (topic, messageBuffer) => {
+                    handleMqttMessage(topic, messageBuffer.toString());
+                });
             } catch (err) {
-                console.error("Auto-reconnect error:", err);
+                clearTimeout(connectFallbackTimer);
+                setOnlineStatus('error', '🔴 Lỗi kết nối');
+                setOnlineButtonsLoading(false);
             }
         }
 
-        async function initFirebaseAuth() {
-            setOnlineStatus('connecting', '🟡 Đang kết nối...');
-            setOnlineButtonsLoading(true, '⏳...', '🟡 Đang kết nối...');
+        function handleMqttMessage(topic, rawMsg) {
+            if (!rawMsg) return;
+            let data = null;
             try {
-                await signInAnonymously(auth);
-                onAuthStateChanged(auth, (user) => {
-                    currentUser = user;
-                    if (user) {
-                        onlineReady = true;
-                        setOnlineStatus('ready', '🟢 Đã kết nối Online');
-                        setOnlineButtonsLoading(false);
-                        tryAutoReconnect(user);
-                    }
-                });
-            } catch (err) {
-                console.error("Firebase Auth Error:", err);
-                onlineReady = false;
+                data = JSON.parse(rawMsg);
+            } catch (e) {
+                return;
+            }
+            if (!data || !data.roomCode) return;
+
+            // Trường hợp đang chờ vào phòng (Guest vừa bấm VÀO)
+            if (pendingJoinCode && topic === getRoomStateTopic(pendingJoinCode)) {
+                clearTimeout(pendingJoinTimer);
+                const targetCode = pendingJoinCode;
+                const nick = pendingJoinNickname || 'Kaiju Player';
+                pendingJoinCode = null;
+                pendingJoinNickname = null;
                 setOnlineButtonsLoading(false);
-                let msg = "🔴 Lỗi kết nối";
-                if (err.code === "auth/operation-not-allowed") {
-                    msg = "🔴 Chưa bật Anonymous Auth";
-                } else if (err.code === "auth/network-request-failed") {
-                    msg = "🔴 Không có mạng";
+
+                if (!Array.isArray(data.lobbyPlayers)) data.lobbyPlayers = [];
+                const alreadyIn = data.lobbyPlayers.some(p => p.uid === mySessionUid) ||
+                                  (data.players || []).some(p => p.uid === mySessionUid);
+
+                if (!alreadyIn) {
+                    if (data.status !== 'LOBBY') {
+                        unsubscribeCurrentRoom();
+                        showToast('⚠️ Phòng này đã bắt đầu trận đấu rồi!', 'bg-amber-400 text-black');
+                        return;
+                    }
+                    if (data.lobbyPlayers.length >= 7) {
+                        unsubscribeCurrentRoom();
+                        showToast('⚠️ Phòng đã đủ tối đa 7 người chơi!', 'bg-rose-500 text-white');
+                        return;
+                    }
+                    data.lobbyPlayers.push({ uid: mySessionUid, name: nick, isBot: false });
+                    data._ver = (data._ver || 0) + 1;
+                    mode = 'ONLINE';
+                    roomCode = targetCode;
+                    game = data;
+                    myAssignedNotified = false;
+                    saveRoomCode(targetCode);
+                    publishRoomState();
+                    showScreen('screen-lobby');
+                    renderLobby();
+                    showToast(`✅ Đã tham gia phòng ${targetCode}!`, 'bg-emerald-400 text-black');
+                    return;
                 }
-                setOnlineStatus('error', msg);
+
+                // Đã có mặt trong phòng (tải lại trang / vào lại)
+                mode = 'ONLINE';
+                roomCode = targetCode;
+                myAssignedNotified = false;
+                saveRoomCode(targetCode);
+                applyIncomingOnlineState(data);
+                showToast(`🔄 Đã kết nối lại phòng ${targetCode}!`, 'bg-emerald-400 text-black');
+                return;
+            }
+
+            // Nhận cập nhật trạng thái khi đang ở trong phòng
+            if (mode === 'ONLINE' && roomCode && topic === getRoomStateTopic(roomCode)) {
+                if (game && typeof data._ver === 'number' && typeof game._ver === 'number' && data._ver < game._ver) {
+                    return;
+                }
+                applyIncomingOnlineState(data);
             }
         }
 
@@ -1119,14 +1217,14 @@
 
         function getMyUid() {
             if (mode === 'ONLINE') {
-                return currentUser ? currentUser.uid : null;
+                return mySessionUid;
             }
             return 'local-human';
         }
 
         function isHost() {
             if (mode === 'OFFLINE') return true;
-            return Boolean(game && currentUser && game.hostUid === currentUser.uid);
+            return Boolean(game && game.hostUid === mySessionUid);
         }
 
         function getPlayer(id) {
@@ -1231,7 +1329,7 @@
         };
 
         /* =========================================
-           5. QUẢN LÝ PHÒNG ONLINE (FIREBASE FIRESTORE)
+           5. QUẢN LÝ PHÒNG ONLINE (QUA WEBSOCKET RELAY)
            ========================================= */
         function generateRoomCode() {
             const chars = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
@@ -1240,13 +1338,24 @@
             return code;
         }
 
-        async function syncGameToFirestore() {
-            if (mode !== 'ONLINE' || !roomCode || !game || !currentUser) return;
+        function unsubscribeCurrentRoom() {
+            if (mqttClient && subscribedTopic) {
+                try { mqttClient.unsubscribe(subscribedTopic); } catch (e) {}
+            }
+            subscribedTopic = null;
+        }
+
+        function publishRoomState() {
+            if (mode !== 'ONLINE' || !roomCode || !game || !mqttClient || !onlineReady) return;
             try {
-                await setDoc(getRoomDocRef(roomCode), sanitizeForFirestore(game));
+                game._ver = (game._ver || 0) + 1;
+                game._ts = Date.now();
+                const topic = getRoomStateTopic(roomCode);
+                const payload = JSON.stringify(sanitizePayload(game));
+                mqttClient.publish(topic, payload, { qos: 1, retain: true });
             } catch (err) {
-                console.error("Sync Firestore error:", err);
-                showToast(translateFirestoreError(err), 'bg-rose-500 text-white');
+                console.error("Publish state error:", err);
+                showToast('⚠️ Không gửi được dữ liệu phòng, đang thử kết nối lại...', 'bg-rose-500 text-white');
             }
         }
 
@@ -1261,11 +1370,11 @@
             }
         }
 
-        window.createOnlineRoom = async function () {
-            if (!currentUser) {
-                showToast('🟡 Đang kết nối máy chủ trực tuyến, vui lòng đợi giây lát...', 'bg-amber-400 text-black');
-                await initFirebaseAuth();
-                if (!currentUser) return;
+        window.createOnlineRoom = function () {
+            if (!onlineReady || !mqttClient) {
+                showToast('🟡 Đang kết nối máy chủ mạng, vui lòng thử lại sau 2 giây...', 'bg-amber-400 text-black');
+                initOnlineTransport(currentBrokerIndex);
+                return;
             }
 
             const nickname = document.getElementById('player-nickname').value.trim() || loadSavedPlayerName() || 'Kaiju Master';
@@ -1273,15 +1382,16 @@
             document.getElementById('player-nickname').value = nickname;
 
             const newCode = generateRoomCode();
-            const myUid = currentUser.uid;
+            unsubscribeCurrentRoom();
 
             const initialRoom = {
                 roomCode: newCode,
-                hostUid: myUid,
+                hostUid: mySessionUid,
                 status: 'LOBBY',
                 createdAt: Date.now(),
+                _ver: 1,
                 lobbyPlayers: [
-                    { uid: myUid, name: nickname, isBot: false }
+                    { uid: mySessionUid, name: nickname, isBot: false }
                 ],
                 turnNumber: 1,
                 currentPlayerIdx: 0,
@@ -1307,30 +1417,28 @@
                 dealtDamageThisTurn: false
             };
 
-            try {
-                setOnlineButtonsLoading(true, 'VÀO', '🟡 Đang tạo phòng...');
-                await setDoc(getRoomDocRef(newCode), sanitizeForFirestore(initialRoom));
-                setOnlineButtonsLoading(false);
+            mode = 'ONLINE';
+            roomCode = newCode;
+            game = initialRoom;
+            myAssignedNotified = false;
+            saveRoomCode(newCode);
 
-                mode = 'ONLINE';
-                roomCode = newCode;
-                myAssignedNotified = false;
-                saveRoomCode(newCode);
-                subscribeToRoom(newCode);
-                showScreen('screen-lobby');
-                showToast(`✨ Đã tạo phòng ${newCode}! Chia sẻ mã hoặc link cho bạn bè.`, 'bg-cyan-400 text-slate-950');
-            } catch (err) {
-                console.error(err);
-                setOnlineButtonsLoading(false);
-                showToast(translateFirestoreError(err), 'bg-rose-500 text-white');
-            }
+            const topic = getRoomStateTopic(newCode);
+            subscribedTopic = topic;
+            mqttClient.subscribe(topic, { qos: 1 }, () => {
+                publishRoomState();
+            });
+
+            showScreen('screen-lobby');
+            renderLobby();
+            showToast(`✨ Đã tạo phòng ${newCode}! Chia sẻ mã hoặc link cho bạn bè.`, 'bg-cyan-400 text-slate-950');
         };
 
-        window.joinOnlineRoom = async function () {
-            if (!currentUser) {
-                showToast('🟡 Đang kết nối máy chủ trực tuyến, vui lòng đợi giây lát...', 'bg-amber-400 text-black');
-                await initFirebaseAuth();
-                if (!currentUser) return;
+        window.joinOnlineRoom = function () {
+            if (!onlineReady || !mqttClient) {
+                showToast('🟡 Đang kết nối máy chủ mạng, vui lòng thử lại sau 2 giây...', 'bg-amber-400 text-black');
+                initOnlineTransport(currentBrokerIndex);
+                return;
             }
 
             const rawInput = document.getElementById('join-room-input').value;
@@ -1345,66 +1453,27 @@
             savePlayerName(nickname);
             document.getElementById('player-nickname').value = nickname;
 
-            try {
-                setOnlineButtonsLoading(true, '⏳...', '✨ TẠO PHÒNG MỚI');
-                const ref = getRoomDocRef(code);
-                const snap = await getDoc(ref);
-                if (!snap.exists()) {
+            unsubscribeCurrentRoom();
+            clearTimeout(pendingJoinTimer);
+            pendingJoinCode = code;
+            pendingJoinNickname = nickname;
+            setOnlineButtonsLoading(true, '⏳...', '✨ TẠO PHÒNG MỚI');
+
+            const topic = getRoomStateTopic(code);
+            subscribedTopic = topic;
+            mqttClient.subscribe(topic, { qos: 1 });
+
+            pendingJoinTimer = setTimeout(() => {
+                if (pendingJoinCode === code) {
+                    pendingJoinCode = null;
+                    pendingJoinNickname = null;
+                    unsubscribeCurrentRoom();
+                    clearSavedRoomCode();
                     setOnlineButtonsLoading(false);
-                    showToast(`❌ Không tìm thấy phòng ${code}!`, 'bg-rose-500 text-white');
-                    return;
+                    showToast(`❌ Không tìm thấy phòng ${code}! Hãy kiểm tra lại mã phòng.`, 'bg-rose-500 text-white');
                 }
-
-                const data = snap.data();
-                if (!Array.isArray(data.lobbyPlayers)) data.lobbyPlayers = [];
-                const alreadyIn = data.lobbyPlayers.some(p => p.uid === currentUser.uid) ||
-                                  (data.players || []).some(p => p.uid === currentUser.uid);
-
-                if (!alreadyIn) {
-                    if (data.status !== 'LOBBY') {
-                        setOnlineButtonsLoading(false);
-                        showToast('⚠️ Phòng này đã bắt đầu trận đấu rồi!', 'bg-amber-400 text-black');
-                        return;
-                    }
-                    if (data.lobbyPlayers.length >= 7) {
-                        setOnlineButtonsLoading(false);
-                        showToast('⚠️ Phòng đã đủ tối đa 7 người chơi!', 'bg-rose-500 text-white');
-                        return;
-                    }
-                    const updatedLobby = [...data.lobbyPlayers, { uid: currentUser.uid, name: nickname, isBot: false }];
-                    await updateDoc(ref, { lobbyPlayers: updatedLobby });
-                }
-
-                setOnlineButtonsLoading(false);
-                mode = 'ONLINE';
-                roomCode = code;
-                myAssignedNotified = false;
-                saveRoomCode(code);
-                subscribeToRoom(code);
-                showScreen(data.status === 'LOBBY' ? 'screen-lobby' : 'screen-game');
-                showToast(`✅ Đã tham gia phòng ${code}!`, 'bg-emerald-400 text-black');
-            } catch (err) {
-                console.error(err);
-                setOnlineButtonsLoading(false);
-                showToast(translateFirestoreError(err), 'bg-rose-500 text-white');
-            }
+            }, 4500);
         };
-
-        function subscribeToRoom(code) {
-            if (roomUnsubscribe) roomUnsubscribe();
-            roomUnsubscribe = onSnapshot(getRoomDocRef(code), (snap) => {
-                setOnlineStatus('ready', '🟢 Đã kết nối Online');
-                if (!snap.exists()) {
-                    showToast('Phòng đã bị đóng.', 'bg-rose-500 text-white');
-                    exitToHome();
-                    return;
-                }
-                applyIncomingOnlineState(snap.data());
-            }, (err) => {
-                console.error("onSnapshot error:", err);
-                showToast(translateFirestoreError(err), 'bg-rose-500 text-white');
-            });
-        }
 
         function renderLobby() {
             if (!game) return;
@@ -1463,7 +1532,8 @@
                 name: `Bot Kaiju #${botNum}`,
                 isBot: true
             });
-            await syncGameToFirestore();
+            publishRoomState();
+            renderLobby();
         };
 
         window.removeBotFromLobby = async function () {
@@ -1476,7 +1546,8 @@
             }
             const actualIdx = list.length - 1 - lastBotIdx;
             game.lobbyPlayers.splice(actualIdx, 1);
-            await syncGameToFirestore();
+            publishRoomState();
+            renderLobby();
         };
 
         /* =========================================
@@ -1574,7 +1645,7 @@
         window.startOfflineGame = function () {
             mode = 'OFFLINE';
             roomCode = null;
-            if (roomUnsubscribe) { roomUnsubscribe(); roomUnsubscribe = null; }
+            unsubscribeCurrentRoom();
 
             const nickname = document.getElementById('player-nickname').value.trim() || loadSavedPlayerName() || 'Kaiju Master';
             savePlayerName(nickname);
@@ -1604,10 +1675,14 @@
                 showToast('Cần ít nhất 2 chiến binh (hoặc thêm Bot) để bắt đầu!', 'bg-amber-400 text-black');
                 return;
             }
+            const prevVer = game._ver || 1;
             game = setupMatchState(list, roomCode, game.hostUid);
+            game._ver = prevVer;
             lastHitProcessedId = null;
             myAssignedNotified = false;
-            await syncGameToFirestore();
+            publishRoomState();
+            showScreen('screen-game');
+            handleIncomingOnlineState();
         };
 
         window.playAgain = async function () {
@@ -1615,11 +1690,14 @@
             if (mode === 'OFFLINE') {
                 window.startOfflineGame();
             } else if (isHost() && game) {
+                const prevVer = game._ver || 1;
                 const list = game.lobbyPlayers || game.players.map(p => ({ uid: p.uid, name: p.playerName, isBot: p.isBot }));
                 game = setupMatchState(list, roomCode, game.hostUid);
+                game._ver = prevVer;
                 lastHitProcessedId = null;
                 myAssignedNotified = false;
-                await syncGameToFirestore();
+                publishRoomState();
+                handleIncomingOnlineState();
             } else {
                 showToast('⏳ Đang chờ Chủ phòng bắt đầu ván mới...', 'bg-amber-400 text-black');
             }
@@ -2310,7 +2388,9 @@
            ========================================= */
         async function commitStateUpdate() {
             if (mode === 'ONLINE') {
-                await syncGameToFirestore();
+                publishRoomState();
+                renderGame();
+                processIncomingHitEvent();
             } else {
                 renderGame();
                 processIncomingHitEvent();
@@ -2620,26 +2700,30 @@
 
         window.exitToHome = async function () {
             clearTimeout(botTimer);
+            clearTimeout(pendingJoinTimer);
+            pendingJoinCode = null;
+            pendingJoinNickname = null;
             isAutoHandlingTimeout = false;
             isAutoHandlingYield = false;
             setOnlineButtonsLoading(false);
 
-            // Nếu đang ở phòng Online, cập nhật danh sách / chuyển quyền Chủ phòng giống Deception
-            if (mode === 'ONLINE' && roomCode && game && currentUser) {
+            // Nếu đang ở phòng Online, cập nhật danh sách / chuyển quyền Chủ phòng trước khi rời
+            if (mode === 'ONLINE' && roomCode && game) {
                 try {
-                    const ref = getRoomDocRef(roomCode);
                     if (game.status === 'LOBBY' && Array.isArray(game.lobbyPlayers)) {
-                        const remaining = game.lobbyPlayers.filter(p => p.uid !== currentUser.uid);
+                        const remaining = game.lobbyPlayers.filter(p => p.uid !== mySessionUid);
                         if (remaining.length > 0) {
-                            const nextHost = game.hostUid === currentUser.uid
-                                ? (remaining.find(p => !p.isBot)?.uid || remaining[0].uid)
-                                : game.hostUid;
-                            await updateDoc(ref, { lobbyPlayers: remaining, hostUid: nextHost });
+                            game.lobbyPlayers = remaining;
+                            if (game.hostUid === mySessionUid) {
+                                game.hostUid = (remaining.find(p => !p.isBot)?.uid || remaining[0].uid);
+                            }
+                            publishRoomState();
                         }
-                    } else if (game.hostUid === currentUser.uid && Array.isArray(game.players)) {
-                        const remainingHumans = game.players.filter(p => !p.isBot && p.uid !== currentUser.uid);
+                    } else if (game.hostUid === mySessionUid && Array.isArray(game.players)) {
+                        const remainingHumans = game.players.filter(p => !p.isBot && p.uid !== mySessionUid);
                         if (remainingHumans.length > 0) {
-                            await updateDoc(ref, { hostUid: remainingHumans[0].uid });
+                            game.hostUid = remainingHumans[0].uid;
+                            publishRoomState();
                         }
                     }
                 } catch (e) {
@@ -2647,7 +2731,7 @@
                 }
             }
 
-            if (roomUnsubscribe) { roomUnsubscribe(); roomUnsubscribe = null; }
+            unsubscribeCurrentRoom();
             clearSavedRoomCode();
             mode = 'OFFLINE';
             roomCode = null;
@@ -2671,7 +2755,7 @@
             }
 
             renderOfflineSelector();
-            initFirebaseAuth();
+            initOnlineTransport(0);
             startCountdownLoop();
         };
     </script>
