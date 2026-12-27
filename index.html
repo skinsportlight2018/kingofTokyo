@@ -1,0 +1,2711 @@
+<!DOCTYPE html>
+<html lang="vi">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>King of Tokyo Online - Đại Chiến Kaiju</title>
+    <!-- Tailwind CSS -->
+    <script src="https://cdn.tailwindcss.com"></script>
+    <!-- Tone.js cho hiệu ứng âm thanh -->
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/tone/14.8.49/Tone.js"></script>
+    <!-- PeerJS cho kết nối P2P tự động khi không có Firebase -->
+    <script src="https://unpkg.com/peerjs@1.5.4/dist/peerjs.min.js"></script>
+    <!-- Google Fonts: Bangers & Be Vietnam Pro -->
+    <link rel="preconnect" href="https://fonts.googleapis.com">
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+    <link href="https://fonts.googleapis.com/css2?family=Bangers&family=Be+Vietnam+Pro:wght@400;600;700;800;900&display=swap" rel="stylesheet">
+    <style>
+        /* =========================================
+           PHONG CÁCH TRUYỆN TRANH KAIJU (COMIC CSS)
+           ========================================= */
+        body {
+            font-family: 'Be Vietnam Pro', sans-serif;
+            background-color: #0b1120;
+            background-image:
+                radial-gradient(rgba(255, 255, 255, 0.08) 1.5px, transparent 1.5px),
+                linear-gradient(135deg, #0f172a 0%, #1e1b4b 50%, #31102f 100%);
+            background-size: 20px 20px, 100% 100%;
+            color: #f8fafc;
+            overflow-x: hidden;
+        }
+
+        .font-comic {
+            font-family: 'Bangers', cursive;
+            letter-spacing: 0.06em;
+        }
+
+        .comic-box {
+            border: 3px solid #000000;
+            box-shadow: 5px 5px 0px #000000;
+        }
+
+        .comic-box-sm {
+            border: 2.5px solid #000000;
+            box-shadow: 3px 3px 0px #000000;
+        }
+
+        .comic-btn {
+            border: 3px solid #000000;
+            box-shadow: 4px 4px 0px #000000;
+            transition: transform 0.1s ease, box-shadow 0.1s ease, filter 0.15s ease;
+        }
+
+        .comic-btn:hover:not(:disabled) {
+            transform: translate(-1px, -1px);
+            box-shadow: 5px 5px 0px #000000;
+            filter: brightness(1.08);
+        }
+
+        .comic-btn:active:not(:disabled) {
+            transform: translate(3px, 3px);
+            box-shadow: 1px 1px 0px #000000;
+        }
+
+        .comic-btn:disabled {
+            opacity: 0.5;
+            cursor: not-allowed;
+            filter: grayscale(0.45);
+        }
+
+        .comic-text-shadow {
+            text-shadow: 3px 3px 0px #000000, -1px -1px 0px #000000, 1px -1px 0px #000000, -1px 1px 0px #000000;
+        }
+
+        /* Hiệu ứng lắc xúc xắc */
+        @keyframes diceShake {
+            0% { transform: rotate(0deg) scale(1); }
+            20% { transform: rotate(-18deg) scale(1.12); }
+            40% { transform: rotate(16deg) scale(0.95); }
+            60% { transform: rotate(-12deg) scale(1.08); }
+            80% { transform: rotate(10deg) scale(0.98); }
+            100% { transform: rotate(0deg) scale(1); }
+        }
+        .dice-rolling {
+            animation: diceShake 0.42s cubic-bezier(0.36, 0.07, 0.19, 0.97) both;
+        }
+
+        /* Hiệu ứng rung toàn màn hình theo độ mạnh sát thương */
+        @keyframes screenShakeLight {
+            0%, 100% { transform: translate(0, 0); }
+            25% { transform: translate(-6px, 3px); }
+            50% { transform: translate(6px, -3px); }
+            75% { transform: translate(-4px, -2px); }
+        }
+        @keyframes screenShakeHeavy {
+            0%, 100% { transform: translate(0, 0) rotate(0deg); }
+            20% { transform: translate(-12px, 6px) rotate(-1deg); }
+            40% { transform: translate(12px, -6px) rotate(1deg); }
+            60% { transform: translate(-10px, -5px) rotate(-0.8deg); }
+            80% { transform: translate(10px, 5px) rotate(0.8deg); }
+        }
+        .shake-light {
+            animation: screenShakeLight 0.22s ease-in-out;
+        }
+        .shake-heavy {
+            animation: screenShakeHeavy 0.24s ease-in-out;
+        }
+
+        /* Hiệu ứng chớp đỏ toàn màn hình */
+        #damage-flash-overlay {
+            background: radial-gradient(circle, rgba(220, 38, 38, 0.18) 25%, rgba(220, 38, 38, 0.78) 100%);
+            transition: opacity 0.1s ease-out;
+        }
+
+        @keyframes floatDamageText {
+            0% { transform: translateY(15px) scale(0.7); opacity: 0; }
+            20% { transform: translateY(0px) scale(1.15); opacity: 1; }
+            80% { transform: translateY(-22px) scale(1.05); opacity: 1; }
+            100% { transform: translateY(-45px) scale(0.95); opacity: 0; }
+        }
+        .float-damage-anim {
+            animation: floatDamageText 1.1s ease-out forwards;
+        }
+
+        /* Hiệu ứng chớp đỏ trên thẻ quái vật bị đánh */
+        @keyframes cardHitFlash {
+            0%, 100% { box-shadow: 0 0 0 0 rgba(239, 68, 68, 0), 3px 3px 0px #000; transform: translateX(0); }
+            25% { box-shadow: 0 0 22px 6px rgba(239, 68, 68, 0.95), 3px 3px 0px #000; transform: translateX(-6px); }
+            50% { box-shadow: 0 0 12px 3px rgba(239, 68, 68, 0.6), 3px 3px 0px #000; transform: translateX(6px); }
+            75% { box-shadow: 0 0 22px 6px rgba(239, 68, 68, 0.95), 3px 3px 0px #000; transform: translateX(-4px); }
+        }
+        .card-hit-flash {
+            animation: cardHitFlash 0.35s ease-in-out;
+        }
+
+        .tokyo-bg {
+            background: linear-gradient(180deg, #1e1b4b 0%, #4c1d95 55%, #be123c 100%);
+        }
+
+        .custom-scroll::-webkit-scrollbar { width: 6px; height: 6px; }
+        .custom-scroll::-webkit-scrollbar-track { background: rgba(15, 23, 42, 0.6); border-radius: 4px; }
+        .custom-scroll::-webkit-scrollbar-thumb { background: #facc15; border-radius: 4px; border: 1px solid #000; }
+
+        @keyframes pulseBorder {
+            0%, 100% { box-shadow: 0 0 0 3px #facc15, 5px 5px 0px #000; }
+            50% { box-shadow: 0 0 0 6px #f43f5e, 5px 5px 0px #000; }
+        }
+        .active-turn-card {
+            animation: pulseBorder 1.8s infinite;
+        }
+
+        /* Hiệu ứng nhấp nháy cảnh báo đỏ khi còn <= 10 giây */
+        @keyframes timerDangerBlink {
+            0%, 100% { background-color: #dc2626; color: #ffffff; transform: scale(1); }
+            50% { background-color: #991b1b; color: #fef08a; transform: scale(1.04); }
+        }
+        .timer-danger {
+            animation: timerDangerBlink 0.7s infinite;
+        }
+
+        /* Ẩn tuyệt đối màn hình không hoạt động */
+        .screen-hidden {
+            display: none !important;
+        }
+    </style>
+</head>
+<body id="app-body" class="min-h-screen flex flex-col">
+
+    <!-- LỚP PHỦ CHỚP ĐỎ TOÀN MÀN HÌNH KHI BỊ ĐÁNH -->
+    <div id="damage-flash-overlay" class="fixed inset-0 z-[90] pointer-events-none opacity-0 flex items-center justify-center">
+        <div id="damage-float-text" class="hidden font-comic text-7xl sm:text-9xl text-red-500 comic-text-shadow drop-shadow-2xl">
+            -3 ❤️
+        </div>
+    </div>
+
+    <!-- TOAST THÔNG BÁO NHANH (KHÔNG DÙNG ALERT) -->
+    <div id="toast-container" class="fixed top-4 left-1/2 -translate-x-1/2 z-[100] flex flex-col gap-2 pointer-events-none w-[90%] max-w-md items-center"></div>
+
+    <!-- =========================================
+         1. MÀN HÌNH CHÍNH (#screen-home: ONLINE & OFFLINE)
+         ========================================= -->
+    <div id="screen-home" class="flex-1 flex items-center justify-center p-3 sm:p-6">
+        <div class="w-full max-w-3xl bg-slate-900/95 rounded-2xl comic-box p-5 sm:p-8 relative overflow-hidden">
+            <div class="absolute -top-12 -right-12 w-44 h-44 bg-yellow-400/20 rounded-full blur-2xl pointer-events-none"></div>
+            <div class="absolute -bottom-12 -left-12 w-44 h-44 bg-rose-500/20 rounded-full blur-2xl pointer-events-none"></div>
+
+            <!-- Tiêu đề -->
+            <div class="text-center mb-6">
+                <div class="inline-block bg-rose-600 text-yellow-300 text-xs sm:text-sm font-extrabold uppercase tracking-widest px-3 py-1 rounded-full comic-box-sm mb-2">
+                    Phiên Bản Online • Tối Đa 7 Quái Vật • Bot Khó
+                </div>
+                <h1 class="font-comic text-5xl sm:text-7xl text-yellow-400 comic-text-shadow tracking-wider leading-none">
+                    KING OF TOKYO
+                </h1>
+                <p class="text-slate-300 text-sm sm:text-base mt-2 font-medium">
+                    Chia nhân vật ngẫu nhiên • Đạt <span class="text-yellow-400 font-bold">20 Sao ⭐</span> hoặc <span class="text-rose-400 font-bold">Sống sót cuối cùng</span>!
+                </p>
+            </div>
+
+            <!-- Nhập tên người chơi -->
+            <div class="bg-slate-800/90 rounded-xl comic-box-sm p-3.5 mb-5 flex flex-col sm:flex-row items-center gap-3">
+                <label class="text-xs sm:text-sm font-black text-cyan-300 uppercase whitespace-nowrap">👤 Tên của bạn:</label>
+                <input id="player-nickname" type="text" maxlength="16" placeholder="Nhập tên hiển thị..." value="Kaiju Master"
+                    class="w-full bg-slate-950 text-white font-bold px-3.5 py-2 rounded-lg border-2 border-black focus:outline-none focus:border-yellow-400 text-sm sm:text-base">
+            </div>
+
+            <!-- Lưới 2 cột: Chơi Online & Chơi Offline -->
+            <div class="grid grid-cols-1 md:grid-cols-2 gap-4 mb-5">
+                <!-- Cột Chơi Online -->
+                <div class="bg-gradient-to-br from-indigo-950/90 to-slate-900 rounded-xl comic-box-sm p-4 flex flex-col justify-between gap-3 border-cyan-400">
+                    <div>
+                        <div class="flex items-center justify-between mb-2 gap-2">
+                            <h2 class="font-comic text-2xl text-cyan-300 comic-text-shadow">🌐 CHƠI ONLINE</h2>
+                            <span id="online-status-badge" class="text-[10px] font-black px-2 py-0.5 rounded bg-amber-400 text-black">🟡 Đang kết nối...</span>
+                        </div>
+                        <p class="text-xs text-slate-300 mb-3">Tạo phòng chia sẻ mã cho bạn bè (2–7 người) hoặc nhập mã phòng để tham gia ngay.</p>
+                        
+                        <button id="btn-create-room" onclick="createOnlineRoom()" class="w-full py-2.5 bg-gradient-to-r from-cyan-400 to-blue-500 text-slate-950 font-black text-sm sm:text-base rounded-xl comic-btn mb-3">
+                            ✨ TẠO PHÒNG MỚI
+                        </button>
+
+                        <div class="flex gap-2">
+                            <input id="join-room-input" type="text" maxlength="6" placeholder="MÃ PHÒNG (6 ký tự)"
+                                class="flex-1 bg-slate-950 text-yellow-300 font-black uppercase tracking-widest px-3 py-2 rounded-lg border-2 border-black focus:outline-none focus:border-cyan-400 text-sm text-center">
+                            <button id="btn-join-room" onclick="joinOnlineRoom()" class="px-4 py-2 bg-yellow-400 text-slate-950 font-black text-sm rounded-lg comic-btn">
+                                VÀO
+                            </button>
+                        </div>
+                    </div>
+                </div>
+
+                <!-- Cột Chơi Offline -->
+                <div class="bg-gradient-to-br from-rose-950/80 to-slate-900 rounded-xl comic-box-sm p-4 flex flex-col justify-between gap-3 border-amber-400">
+                    <div>
+                        <h2 class="font-comic text-2xl text-amber-400 comic-text-shadow mb-1">🤖 CHƠI OFFLINE</h2>
+                        <p class="text-xs text-slate-300 mb-3">Đấu ngay với Bot AI (luôn ở chế độ Khó) hoặc chơi nhiều người trên cùng thiết bị. Quái vật được chia ngẫu nhiên!</p>
+                        
+                        <div class="mb-3">
+                            <div class="flex items-center justify-between text-xs font-bold text-slate-200 mb-1.5">
+                                <span>Tổng số quái vật (2 - 7):</span>
+                                <span id="offline-count-label" class="text-yellow-400 font-black">4 Quái vật</span>
+                            </div>
+                            <div id="offline-count-btns" class="grid grid-cols-6 gap-1.5">
+                                <!-- Render bằng JS -->
+                            </div>
+                        </div>
+                    </div>
+                    <button onclick="startOfflineGame()" class="w-full py-2.5 bg-gradient-to-r from-yellow-400 to-amber-500 text-slate-950 font-comic text-2xl tracking-wider rounded-xl comic-btn">
+                        ⚔️ ĐẤU OFFLINE NGAY!
+                    </button>
+                </div>
+            </div>
+
+            <!-- Nút Luật chơi -->
+            <div class="text-center">
+                <button onclick="openRulesModal()" class="px-6 py-2 bg-slate-800 hover:bg-slate-700 text-cyan-300 font-extrabold text-xs sm:text-sm rounded-xl comic-btn">
+                    📖 XEM LUẬT CHƠI & 7 QUÁI VẬT
+                </button>
+            </div>
+        </div>
+    </div>
+
+    <!-- =========================================
+         2. PHÒNG CHỜ ONLINE (#screen-lobby)
+         ========================================= -->
+    <div id="screen-lobby" class="screen-hidden flex-1 flex items-center justify-center p-3 sm:p-6">
+        <div class="w-full max-w-2xl bg-slate-900/95 rounded-2xl comic-box p-5 sm:p-7">
+            <div class="flex flex-wrap items-center justify-between gap-3 pb-4 mb-4 border-b-2 border-slate-700">
+                <div>
+                    <span class="text-xs font-extrabold text-cyan-300 uppercase tracking-wider">🌐 Phòng Chờ Online</span>
+                    <h2 class="font-comic text-3xl sm:text-4xl text-yellow-400 comic-text-shadow leading-none">ĐẠI CHIẾN KAIJU</h2>
+                </div>
+                <div class="flex flex-wrap items-center gap-2 bg-slate-950 px-3 py-2 rounded-xl border-2 border-yellow-400">
+                    <div>
+                        <div class="text-[10px] text-slate-400 font-bold uppercase">Mã Phòng</div>
+                        <div id="lobby-room-code" class="font-comic text-2xl sm:text-3xl text-yellow-400 tracking-widest leading-none">------</div>
+                    </div>
+                    <button onclick="copyRoomCode()" class="px-3 py-2 bg-cyan-400 text-slate-950 font-black text-xs rounded-lg comic-btn">
+                        📋 SAO CHÉP MÃ
+                    </button>
+                    <button onclick="copyInviteLink()" class="px-3 py-2 bg-emerald-400 text-slate-950 font-black text-xs rounded-lg comic-btn">
+                        🔗 LINK MỜI
+                    </button>
+                </div>
+            </div>
+
+            <!-- Danh sách người chơi trong phòng (2-7) -->
+            <div class="mb-4">
+                <div class="flex items-center justify-between mb-2">
+                    <span id="lobby-player-count" class="text-sm font-extrabold text-white">Người chơi: 1 / 7</span>
+                    <span class="text-xs text-slate-400 font-semibold">🎲 Quái vật sẽ được chia ngẫu nhiên khi bắt đầu</span>
+                </div>
+                <div id="lobby-players-list" class="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                    <!-- Render bằng JS -->
+                </div>
+            </div>
+
+            <!-- Khu vực điều khiển của Chủ Phòng (Host) -->
+            <div id="lobby-host-controls" class="hidden bg-slate-800/90 rounded-xl comic-box-sm p-3.5 mb-4 flex flex-wrap items-center justify-between gap-2">
+                <div class="flex items-center gap-2">
+                    <button onclick="lobbyAddBot()" class="px-3.5 py-2 bg-purple-500 text-white font-black text-xs sm:text-sm rounded-lg comic-btn">
+                        ➕ Thêm Bot (Khó)
+                    </button>
+                    <button onclick="lobbyRemoveBot()" class="px-3.5 py-2 bg-slate-700 text-slate-200 font-bold text-xs sm:text-sm rounded-lg comic-btn">
+                        ➖ Bớt Bot
+                    </button>
+                </div>
+                <button id="btn-lobby-start" onclick="hostStartOnlineGame()" class="px-6 py-2.5 bg-gradient-to-r from-yellow-400 to-amber-500 text-slate-950 font-comic text-2xl rounded-xl comic-btn">
+                    🚀 BẮT ĐẦU TRẬN ĐẤU!
+                </button>
+            </div>
+
+            <div id="lobby-guest-wait" class="hidden bg-slate-800/80 rounded-xl p-3 mb-4 text-center text-sm font-bold text-cyan-300 border border-cyan-500/40">
+                ⏳ Đang chờ Chủ phòng bắt đầu trận đấu...
+            </div>
+
+            <div class="flex justify-between items-center">
+                <button onclick="leaveOnlineRoom()" class="px-4 py-2 bg-rose-600 text-white font-extrabold text-xs sm:text-sm rounded-xl comic-btn">
+                    🚪 Rời phòng
+                </button>
+                <span class="text-[11px] text-slate-400">Từ 5–7 người sẽ mở thêm 🌊 Vịnh Tokyo</span>
+            </div>
+        </div>
+    </div>
+
+    <!-- =========================================
+         3. MÀN HÌNH CHƠI GAME CHÍNH (#screen-game)
+         ========================================= -->
+    <div id="screen-game" class="screen-hidden flex-1 flex flex-col max-w-[1440px] w-full mx-auto p-2 sm:p-4 gap-3">
+        
+        <!-- HEADER -->
+        <header class="bg-slate-900/95 rounded-xl comic-box-sm px-3 py-2 flex flex-wrap items-center justify-between gap-2">
+            <div class="flex items-center gap-2 sm:gap-3">
+                <h1 class="font-comic text-2xl sm:text-3xl text-yellow-400 comic-text-shadow leading-none">KING OF TOKYO</h1>
+                <span id="turn-badge" class="bg-indigo-600 text-white text-xs sm:text-sm font-bold px-2.5 py-1 rounded-lg border-2 border-black">
+                    Vòng 1
+                </span>
+                <button id="header-room-badge" onclick="copyRoomCode()" class="hidden bg-slate-800 hover:bg-slate-700 text-cyan-300 text-xs font-black px-2.5 py-1 rounded-lg border-2 border-cyan-400">
+                    🌐 Phòng: <span id="header-room-code"></span> 📋
+                </button>
+            </div>
+            <div class="flex items-center gap-2">
+                <button id="sound-toggle-btn" onclick="toggleSound()" class="bg-slate-700 hover:bg-slate-600 text-white text-xs sm:text-sm font-bold px-3 py-1.5 rounded-lg comic-btn">
+                    🔊 Âm thanh
+                </button>
+                <button onclick="openRulesModal()" class="bg-cyan-400 text-slate-950 text-xs sm:text-sm font-extrabold px-3 py-1.5 rounded-lg comic-btn">
+                    📖 Luật
+                </button>
+                <button onclick="confirmRestart()" class="bg-rose-500 text-white text-xs sm:text-sm font-extrabold px-3 py-1.5 rounded-lg comic-btn">
+                    🚪 Thoát
+                </button>
+            </div>
+        </header>
+
+        <!-- THANH TRẠNG THÁI LƯỢT & ĐỒNG HỒ ĐẾM NGƯỢC 40 GIÂY (STICKY TOP) -->
+        <div id="sticky-turn-banner" class="sticky top-0 z-40 bg-slate-900/95 backdrop-blur-md rounded-xl comic-box-sm px-3 py-2 border-yellow-400">
+            <div class="flex flex-wrap items-center justify-between gap-2">
+                <div class="flex items-center gap-2 min-w-0">
+                    <div id="active-player-avatar" class="w-9 h-9 rounded-lg comic-box-sm flex items-center justify-center text-xl bg-slate-800 shrink-0">🦖</div>
+                    <div class="min-w-0">
+                        <div class="flex items-center gap-1.5 flex-wrap">
+                            <span id="active-player-name" class="text-sm sm:text-base font-black text-white leading-tight truncate">Gigazaur</span>
+                            <span id="phase-indicator" class="bg-yellow-400 text-slate-950 text-[10px] sm:text-xs font-black px-2 py-0.5 rounded border border-black">
+                                Tung xúc xắc
+                            </span>
+                        </div>
+                    </div>
+                </div>
+                <!-- Đồng hồ đếm ngược 40 giây -->
+                <div id="turn-timer-box" class="flex items-center gap-1.5 bg-slate-800 text-emerald-300 text-sm sm:text-base font-black px-3 py-1 rounded-lg comic-box-sm shrink-0">
+                    <span>⏱️</span>
+                    <span id="turn-timer-text">40s</span>
+                </div>
+            </div>
+            <!-- Thanh tiến trình đếm ngược 40 giây -->
+            <div id="turn-timer-bar-wrap" class="w-full h-2.5 bg-slate-950 rounded-full overflow-hidden border border-slate-700 mt-2">
+                <div id="turn-timer-bar" class="h-full bg-gradient-to-r from-emerald-400 to-cyan-400 transition-all duration-200" style="width: 100%;"></div>
+            </div>
+        </div>
+
+        <!-- KHU VỰC NHẬT KÝ TRẬN ĐẤU & CHAT NHANH (ĐƯA LÊN TRÊN CHO DỄ NHÌN) -->
+        <div class="flex flex-col md:flex-row gap-2.5">
+            <!-- NHẬT KÝ TRẬN ĐẤU -->
+            <section class="flex-1 bg-slate-900/95 rounded-2xl comic-box-sm p-2.5 sm:p-3 flex flex-col">
+                <div class="flex items-center justify-between mb-1.5">
+                    <div class="flex items-center gap-2">
+                        <h2 class="font-comic text-base sm:text-lg text-rose-400 comic-text-shadow leading-none">📜 NHẬT KÝ TRẬN ĐẤU</h2>
+                        <span class="text-[10px] text-slate-400 font-bold uppercase bg-slate-800 px-1.5 py-0.5 rounded">Trực tiếp</span>
+                    </div>
+                    <button id="btn-toggle-log" onclick="toggleLogHeight()" class="text-[11px] font-extrabold text-yellow-300 bg-slate-800 hover:bg-slate-700 px-2 py-0.5 rounded border border-slate-600">
+                        ⤢ Mở rộng
+                    </button>
+                </div>
+                <div id="game-log" class="h-[96px] sm:h-[115px] overflow-y-auto custom-scroll space-y-1 pr-1 text-xs sm:text-sm transition-all"></div>
+            </section>
+
+            <!-- CHAT NHANH TRONG PHÒNG ONLINE -->
+            <section id="online-chat-section" class="hidden md:w-[340px] lg:w-[380px] shrink-0 bg-slate-900/95 rounded-2xl comic-box-sm p-2.5 sm:p-3 flex flex-col justify-between">
+                <div>
+                    <h2 class="font-comic text-base sm:text-lg text-cyan-300 comic-text-shadow leading-none mb-1.5">💬 CHAT NHANH</h2>
+                    <div class="flex flex-wrap gap-1 mb-2">
+                        <button onclick="sendQuickChat('🔥 Chơi hay lắm!')" class="text-[11px] bg-slate-800 hover:bg-slate-700 px-2 py-1 rounded border border-slate-600 font-bold">🔥 Hay lắm!</button>
+                        <button onclick="sendQuickChat('😱 Đừng đánh mình!')" class="text-[11px] bg-slate-800 hover:bg-slate-700 px-2 py-1 rounded border border-slate-600 font-bold">😱 Đừng đánh!</button>
+                        <button onclick="sendQuickChat('👑 Tokyo là của ta!')" class="text-[11px] bg-slate-800 hover:bg-slate-700 px-2 py-1 rounded border border-slate-600 font-bold">👑 Của ta!</button>
+                        <button onclick="sendQuickChat('💀 Tới công chuyện!')" class="text-[11px] bg-slate-800 hover:bg-slate-700 px-2 py-1 rounded border border-slate-600 font-bold">💀 Tới công chuyện!</button>
+                    </div>
+                </div>
+                <div class="flex gap-1.5">
+                    <input id="chat-input" type="text" maxlength="80" placeholder="Nhắn gì đó..."
+                        onkeydown="if(event.key==='Enter') sendCustomChat()"
+                        class="flex-1 bg-slate-950 text-white text-xs px-2.5 py-1.5 rounded-lg border border-slate-700 focus:outline-none focus:border-cyan-400">
+                    <button onclick="sendCustomChat()" class="px-3 py-1.5 bg-cyan-400 text-slate-950 font-black text-xs rounded-lg comic-btn">Gửi</button>
+                </div>
+            </section>
+        </div>
+
+        <!-- BỐ CỤC CHÍNH -->
+        <div class="grid grid-cols-1 lg:grid-cols-12 gap-3 flex-1">
+            
+            <!-- CỘT TRÁI (8 cột) -->
+            <div class="lg:col-span-8 flex flex-col gap-3">
+                
+                <!-- KHU VỰC TOKYO -->
+                <section class="tokyo-bg rounded-2xl comic-box p-3 sm:p-4 relative">
+                    <div class="flex flex-wrap items-center justify-between gap-2 mb-2">
+                        <div class="flex items-center gap-2">
+                            <span class="text-xl sm:text-2xl">🗼</span>
+                            <h2 class="font-comic text-xl sm:text-2xl text-yellow-300 comic-text-shadow">ĐẤU TRƯỜNG TOKYO</h2>
+                        </div>
+                        <div class="text-[11px] sm:text-xs font-bold bg-black/60 text-yellow-200 px-2.5 py-1 rounded-full border border-yellow-400/50">
+                            Vào: +1⭐ | Đầu lượt: +2⭐ | Không hồi ❤️ bằng xúc xắc
+                        </div>
+                    </div>
+
+                    <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                        <div class="bg-slate-950/75 backdrop-blur-sm rounded-xl border-2 border-yellow-400 p-3 min-h-[110px] flex flex-col justify-between">
+                            <div class="flex items-center justify-between mb-1">
+                                <span class="text-xs font-black uppercase tracking-wider text-yellow-400">🏙️ THÀNH PHỐ TOKYO</span>
+                                <span class="text-[10px] bg-yellow-400 text-black font-extrabold px-1.5 py-0.5 rounded">LUÔN MỞ</span>
+                            </div>
+                            <div id="tokyo-city-occupant" class="flex-1 flex items-center justify-center text-slate-400 text-sm font-semibold italic">
+                                Đang trống (Tung 🐾 để chiếm!)
+                            </div>
+                        </div>
+
+                        <div id="tokyo-bay-zone" class="bg-slate-950/75 backdrop-blur-sm rounded-xl border-2 border-cyan-400 p-3 min-h-[110px] flex flex-col justify-between transition-opacity">
+                            <div class="flex items-center justify-between mb-1">
+                                <span class="text-xs font-black uppercase tracking-wider text-cyan-300">🌊 VỊNH TOKYO</span>
+                                <span id="tokyo-bay-status" class="text-[10px] bg-slate-700 text-slate-300 font-extrabold px-1.5 py-0.5 rounded">ĐÓNG (≤4 sống)</span>
+                            </div>
+                            <div id="tokyo-bay-occupant" class="flex-1 flex items-center justify-center text-slate-500 text-sm font-semibold italic">
+                                Chỉ mở khi còn 5 - 7 quái vật sống
+                            </div>
+                        </div>
+                    </div>
+                </section>
+
+                <!-- KHU VỰC XÚC XẮC & ĐIỀU KHIỂN -->
+                <section class="bg-slate-900/95 rounded-2xl comic-box p-3 sm:p-4">
+                    <!-- Khay xúc xắc -->
+                    <div class="bg-slate-950/80 rounded-xl border-2 border-slate-700 p-3 mb-3">
+                        <div class="flex flex-wrap items-center justify-between gap-1 mb-2">
+                            <span class="text-xs font-bold text-slate-300">🎲 Bấm vào xúc xắc để <span class="text-yellow-400">GIỮ LẠI (LOCK)</span></span>
+                            <span id="rolls-left-badge" class="text-xs font-extrabold bg-purple-600 text-white px-2.5 py-0.5 rounded-full border border-black">
+                                Còn 3 lần tung
+                            </span>
+                        </div>
+                        <div id="dice-container" class="flex flex-wrap items-center justify-center gap-2.5 sm:gap-3 py-2 min-h-[72px]"></div>
+                    </div>
+
+                    <!-- Nút hành động -->
+                    <div class="flex flex-wrap items-center justify-center gap-2.5">
+                        <button id="btn-roll" onclick="humanRollDice()" class="px-5 py-2.5 bg-gradient-to-b from-emerald-400 to-green-600 text-slate-950 font-black text-sm sm:text-base rounded-xl comic-btn">
+                            🎲 TUNG XÚC XẮC
+                        </button>
+                        <button id="btn-resolve" onclick="humanResolveDice()" class="px-5 py-2.5 bg-gradient-to-b from-yellow-400 to-amber-500 text-slate-950 font-black text-sm sm:text-base rounded-xl comic-btn hidden">
+                            ✅ XÁC NHẬN KẾT QUẢ
+                        </button>
+                        <button id="btn-end-turn" onclick="humanEndTurn()" class="px-6 py-2.5 bg-gradient-to-b from-rose-500 to-red-600 text-white font-black text-sm sm:text-base rounded-xl comic-btn hidden">
+                            ⏭️ KẾT THÚC LƯỢT
+                        </button>
+                    </div>
+                </section>
+
+                <!-- DANH SÁCH QUÁI VẬT (TỐI ĐA 7) -->
+                <section>
+                    <h3 class="font-comic text-lg sm:text-xl text-cyan-300 comic-text-shadow mb-2 px-1">🦖 DANH SÁCH QUÁI VẬT</h3>
+                    <div id="players-grid" class="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-3 gap-2.5"></div>
+                </section>
+            </div>
+
+            <!-- CỘT PHẢI (4 cột): CỬA HÀNG + CHAT NHANH + NHẬT KÝ -->
+            <div class="lg:col-span-4 flex flex-col gap-3">
+                
+                <!-- CỬA HÀNG THẺ SỨC MẠNH -->
+                <section class="bg-slate-900/95 rounded-2xl comic-box p-3 sm:p-4">
+                    <div class="flex items-center justify-between mb-2.5">
+                        <div>
+                            <h2 class="font-comic text-xl sm:text-2xl text-amber-400 comic-text-shadow leading-none">⚡ THẺ SỨC MẠNH</h2>
+                            <span id="deck-count" class="text-[11px] text-slate-400 font-semibold">Còn 21 thẻ</span>
+                        </div>
+                        <button id="btn-sweep-shop" onclick="humanSweepShop()" class="bg-purple-500 hover:bg-purple-400 text-white text-xs font-extrabold px-3 py-1.5 rounded-lg comic-btn">
+                            🔄 Đổi 3 thẻ (2⚡)
+                        </button>
+                    </div>
+                    <div id="shop-cards-container" class="flex flex-col gap-2.5"></div>
+                </section>
+
+                <!-- CHAT NHANH TRONG PHÒNG ONLINE -->
+                <section id="online-chat-section" class="hidden bg-slate-900/95 rounded-2xl comic-box p-3">
+                    <h2 class="font-comic text-lg text-cyan-300 comic-text-shadow mb-1.5">💬 CHAT NHANH</h2>
+                    <div class="flex flex-wrap gap-1.5 mb-2">
+                        <button onclick="sendQuickChat('🔥 Chơi hay lắm!')" class="text-[11px] bg-slate-800 hover:bg-slate-700 px-2 py-1 rounded border border-slate-600 font-bold">🔥 Hay lắm!</button>
+                        <button onclick="sendQuickChat('😱 Đừng đánh mình!')" class="text-[11px] bg-slate-800 hover:bg-slate-700 px-2 py-1 rounded border border-slate-600 font-bold">😱 Đừng đánh!</button>
+                        <button onclick="sendQuickChat('👑 Tokyo là của ta!')" class="text-[11px] bg-slate-800 hover:bg-slate-700 px-2 py-1 rounded border border-slate-600 font-bold">👑 Của ta!</button>
+                        <button onclick="sendQuickChat('💀 Tới công chuyện!')" class="text-[11px] bg-slate-800 hover:bg-slate-700 px-2 py-1 rounded border border-slate-600 font-bold">💀 Tới công chuyện!</button>
+                    </div>
+            <!-- CỘT PHẢI (4 cột): CỬA HÀNG THẺ SỨC MẠNH -->
+            <div class="lg:col-span-4 flex flex-col gap-3">
+                
+                <!-- CỬA HÀNG THẺ SỨC MẠNH -->
+                <section class="bg-slate-900/95 rounded-2xl comic-box p-3 sm:p-4">
+                    <div class="flex items-center justify-between mb-2.5">
+                        <div>
+                            <h2 class="font-comic text-xl sm:text-2xl text-amber-400 comic-text-shadow leading-none">⚡ THẺ SỨC MẠNH</h2>
+                            <span id="deck-count" class="text-[11px] text-slate-400 font-semibold">Còn 21 thẻ</span>
+                        </div>
+                        <button id="btn-sweep-shop" onclick="humanSweepShop()" class="bg-purple-500 hover:bg-purple-400 text-white text-xs font-extrabold px-3 py-1.5 rounded-lg comic-btn">
+                            🔄 Đổi 3 thẻ (2⚡)
+                        </button>
+                    </div>
+                    <div id="shop-cards-container" class="flex flex-col gap-2.5"></div>
+                </section>
+            </div>
+        </div>
+    </div>
+
+    <!-- =========================================
+         CÁC MODAL (KHÔNG DÙNG ALERT/CONFIRM)
+         ========================================= -->
+
+    <!-- Modal Hỏi Ở Lại / Rút Lui Tokyo -->
+    <div id="yield-modal" class="hidden fixed inset-0 z-50 bg-black/80 backdrop-blur-sm flex items-center justify-center p-4">
+        <div class="bg-slate-900 rounded-2xl comic-box max-w-md w-full p-5 text-center border-yellow-400">
+            <div class="text-4xl mb-2">💥🗼</div>
+            <h3 class="font-comic text-3xl text-rose-400 comic-text-shadow mb-2">BẠN VỪA BỊ TẤN CÔNG!</h3>
+            <div id="yield-timer-badge" class="inline-block bg-rose-600 text-yellow-200 text-xs font-black px-3 py-1 rounded-full border-2 border-black mb-3">
+                ⏱️ Tự động Ở lại sau: 15s
+            </div>
+            <p id="yield-modal-text" class="text-slate-200 text-sm sm:text-base mb-4 leading-relaxed"></p>
+            <div class="bg-slate-800 rounded-xl p-3 mb-5 text-xs text-slate-300 border border-slate-700">
+                Nếu <strong>Rút lui</strong>, kẻ tấn công sẽ lập tức thế chỗ vào Tokyo (+1⭐) và bạn có thể hồi máu bằng ❤️ ở lượt sau.
+            </div>
+            <div class="flex gap-3 justify-center">
+                <button onclick="resolveYieldDecision(false)" class="flex-1 py-3 bg-yellow-400 text-slate-950 font-black rounded-xl comic-btn">
+                    🛡️ Ở LẠI TOKYO
+                </button>
+                <button onclick="resolveYieldDecision(true)" class="flex-1 py-3 bg-cyan-400 text-slate-950 font-black rounded-xl comic-btn">
+                    🏃 RÚT LUI
+                </button>
+            </div>
+        </div>
+    </div>
+
+    <!-- Modal Luật Chơi -->
+    <div id="rules-modal" class="hidden fixed inset-0 z-50 bg-black/80 backdrop-blur-sm flex items-center justify-center p-4">
+        <div class="bg-slate-900 rounded-2xl comic-box max-w-2xl w-full max-h-[85vh] flex flex-col">
+            <div class="flex items-center justify-between p-4 border-b-2 border-slate-700">
+                <h3 class="font-comic text-2xl sm:text-3xl text-yellow-400 comic-text-shadow">📖 LUẬT CHƠI KING OF TOKYO</h3>
+                <button onclick="closeRulesModal()" class="w-8 h-8 bg-rose-500 text-white font-black rounded-lg comic-btn flex items-center justify-center">✕</button>
+            </div>
+            <div class="p-4 overflow-y-auto custom-scroll space-y-3.5 text-sm text-slate-200 leading-relaxed">
+                <div class="bg-slate-800/80 p-3 rounded-xl border border-slate-700">
+                    <h4 class="font-extrabold text-yellow-400 mb-1">🏆 Mục tiêu chiến thắng</h4>
+                    <p>Đạt <strong>20 Sao (⭐)</strong> đầu tiên HOẶC là <strong>Quái vật cuối cùng còn sống sót</strong> (tối đa 7 quái vật, chia nhân vật ngẫu nhiên).</p>
+                </div>
+                <div class="bg-slate-800/80 p-3 rounded-xl border border-slate-700">
+                    <h4 class="font-extrabold text-cyan-300 mb-1">🎲 Xúc xắc & Giai đoạn lượt</h4>
+                    <ul class="list-disc pl-5 space-y-1">
+                        <li><strong>Tung xúc xắc:</strong> 6 viên, tối đa 3 lần tung. Bấm vào xúc xắc để giữ lại.</li>
+                        <li><strong>1, 2, 3:</strong> 3 viên giống nhau nhận số Sao tương ứng; mỗi viên giống thêm +1⭐.</li>
+                        <li><strong>⚡ Năng lượng:</strong> Mua Thẻ Sức Mạnh hoặc tốn 2⚡ để đổi mới 3 thẻ.</li>
+                        <li><strong>❤️ Trái tim:</strong> Hồi 1 Máu/viên (không tác dụng khi đang ở trong Tokyo).</li>
+                        <li><strong>🐾 Móng vuốt:</strong> Gây 1 sát thương/viên (Ngoài Tokyo đánh trong Tokyo; Trong Tokyo đánh ngoài Tokyo).</li>
+                    </ul>
+                </div>
+                <div class="bg-slate-800/80 p-3 rounded-xl border border-slate-700">
+                    <h4 class="font-extrabold text-rose-400 mb-1">🗼 Tokyo & Vịnh Tokyo (Tối đa 7 người)</h4>
+                    <p>Khi còn <strong>5 – 7 quái vật sống sót</strong>, cả <strong>Thành phố Tokyo</strong> và <strong>Vịnh Tokyo</strong> đều mở. Khi giảm xuống ≤ 4 người, Vịnh Tokyo tự động đóng lại. Vào Tokyo nhận +1⭐, đầu lượt trong Tokyo nhận +2⭐.</p>
+                </div>
+                <div class="bg-slate-800/80 p-3 rounded-xl border border-slate-700">
+                    <h4 class="font-extrabold text-amber-300 mb-1">🦖 7 Quái Vật Kinh Điển (Chia Ngẫu Nhiên)</h4>
+                    <p class="text-xs text-slate-300">🦖 Gigazaur • 🐱 Cyber Kitty • 🐧 Space Penguin • 👽 Alienoid • 🐉 Meka Dragon • 🦍 The King • 🐙 Kraken</p>
+                </div>
+            </div>
+            <div class="p-3 border-t-2 border-slate-700 text-right">
+                <button onclick="closeRulesModal()" class="px-6 py-2 bg-yellow-400 text-slate-950 font-black rounded-xl comic-btn">ĐÃ HIỂU!</button>
+            </div>
+        </div>
+    </div>
+
+    <!-- Modal Chi Tiết Thẻ Duy Trì -->
+    <div id="card-detail-modal" class="hidden fixed inset-0 z-50 bg-black/75 backdrop-blur-sm flex items-center justify-center p-4" onclick="closeCardDetailModal()">
+        <div class="bg-slate-900 rounded-2xl comic-box max-w-sm w-full p-5 text-center" onclick="event.stopPropagation()">
+            <div id="cd-badge" class="inline-block text-xs font-black px-2.5 py-1 rounded-full border-2 border-black mb-2 bg-cyan-400 text-black">DUY TRÌ</div>
+            <h3 id="cd-title" class="font-comic text-3xl text-yellow-400 comic-text-shadow mb-1">Tên Thẻ</h3>
+            <div id="cd-cost" class="text-sm font-extrabold text-emerald-400 mb-3">Chi phí: 5⚡</div>
+            <p id="cd-desc" class="text-slate-200 text-sm bg-slate-800 p-3 rounded-xl border border-slate-700 mb-4"></p>
+            <button onclick="closeCardDetailModal()" class="px-6 py-2 bg-slate-700 hover:bg-slate-600 text-white font-bold rounded-xl comic-btn">Đóng</button>
+        </div>
+    </div>
+
+    <!-- Modal Xác Nhận Thoát -->
+    <div id="restart-modal" class="hidden fixed inset-0 z-50 bg-black/80 backdrop-blur-sm flex items-center justify-center p-4">
+        <div class="bg-slate-900 rounded-2xl comic-box max-w-sm w-full p-5 text-center">
+            <h3 class="font-comic text-3xl text-rose-400 comic-text-shadow mb-2">THOÁT TRẬN ĐẤU?</h3>
+            <p class="text-slate-300 text-sm mb-5">Bạn sẽ rời khỏi trận đấu hiện tại và quay về màn hình chính.</p>
+            <div class="flex gap-3">
+                <button onclick="closeRestartModal()" class="flex-1 py-2.5 bg-slate-700 text-white font-bold rounded-xl comic-btn">Hủy</button>
+                <button onclick="exitToHome()" class="flex-1 py-2.5 bg-rose-500 text-white font-black rounded-xl comic-btn">Đồng ý</button>
+            </div>
+        </div>
+    </div>
+
+    <!-- Modal Chiến Thắng -->
+    <div id="victory-modal" class="hidden fixed inset-0 z-50 bg-black/85 backdrop-blur-md flex items-center justify-center p-4">
+        <div class="bg-slate-900 rounded-2xl comic-box max-w-lg w-full p-6 text-center">
+            <div class="text-6xl mb-2" id="victory-icon">👑</div>
+            <div class="inline-block bg-yellow-400 text-black font-black text-xs px-3 py-1 rounded-full border-2 border-black mb-2">VUA CỦA TOKYO</div>
+            <h2 id="victory-name" class="font-comic text-4xl sm:text-5xl text-yellow-400 comic-text-shadow mb-2">CHIẾN THẮNG!</h2>
+            <p id="victory-reason" class="text-slate-200 text-base font-semibold mb-4"></p>
+            <div id="victory-scoreboard" class="bg-slate-800/90 rounded-xl p-3 mb-5 text-left space-y-1.5 max-h-48 overflow-y-auto custom-scroll border border-slate-700"></div>
+            <div class="flex flex-col sm:flex-row gap-3 justify-center">
+                <button id="btn-play-again" onclick="playAgain()" class="flex-1 py-3 bg-gradient-to-r from-yellow-400 to-amber-500 text-slate-950 font-comic text-2xl rounded-xl comic-btn">
+                    🔄 CHƠI LẠI
+                </button>
+                <button onclick="exitToHome()" class="flex-1 py-3 bg-cyan-400 text-slate-950 font-black text-base rounded-xl comic-btn">
+                    🏠 MÀN HÌNH CHÍNH
+                </button>
+            </div>
+        </div>
+    </div>
+
+    <!-- =========================================
+         MÃ NGUỒN JAVASCRIPT (FIREBASE ONLINE + GAME ENGINE)
+         ========================================= -->
+    <script type="module">
+        import { initializeApp, getApps, getApp } from "https://www.gstatic.com/firebasejs/11.6.1/firebase-app.js";
+        import { getAuth, signInAnonymously, signInWithCustomToken, onAuthStateChanged } from "https://www.gstatic.com/firebasejs/11.6.1/firebase-auth.js";
+        import { initializeFirestore, getFirestore, doc, getDoc, setDoc, onSnapshot } from "https://www.gstatic.com/firebasejs/11.6.1/firebase-firestore.js";
+
+        /* =========================================
+           1. HỆ THỐNG KẾT NỐI ONLINE TỰ ĐỘNG (FIREBASE + PEERJS P2P)
+           ========================================= */
+        const appId = typeof __app_id !== 'undefined' && __app_id ? __app_id : 'default-app-id';
+        let transportMode = 'NONE'; // 'FIREBASE' hoặc 'PEERJS'
+        let app = null;
+        let db = null;
+        let auth = null;
+        let currentUser = null;
+        let onlineReady = false;
+        let authPromise = null;
+        let authListenerAttached = false;
+
+        // Trạng thái PeerJS P2P (dự phòng tự động không cần cấu hình)
+        const peerClientUid = 'u-' + Math.random().toString(36).substring(2, 10);
+        let peerInstance = null;
+        let peerHostConns = []; // Danh sách kết nối khách (chỉ dùng khi là Host)
+        let peerGuestConn = null; // Kết nối tới Host (chỉ dùng khi là Khách)
+
+        function setOnlineStatus(state, text) {
+            const badge = document.getElementById('online-status-badge');
+            if (!badge) return;
+            badge.textContent = text;
+            if (state === 'ready') {
+                badge.className = 'text-[10px] font-black px-2 py-0.5 rounded bg-emerald-400 text-black';
+            } else if (state === 'connecting') {
+                badge.className = 'text-[10px] font-black px-2 py-0.5 rounded bg-amber-400 text-black';
+            } else {
+                badge.className = 'text-[10px] font-black px-2 py-0.5 rounded bg-rose-500 text-white';
+            }
+        }
+
+        function resolveFirebaseConfig() {
+            if (typeof __firebase_config !== 'undefined' && __firebase_config) {
+                try {
+                    const parsed = typeof __firebase_config === 'string' ? JSON.parse(__firebase_config) : __firebase_config;
+                    if (parsed && parsed.apiKey) return parsed;
+                } catch (e) {}
+            }
+            return null;
+        }
+
+        async function initOnlineEngine() {
+            setOnlineStatus('connecting', '🟡 Đang kết nối...');
+            const firebaseConfig = resolveFirebaseConfig();
+
+            if (firebaseConfig) {
+                try {
+                    app = getApps().length > 0 ? getApp() : initializeApp(firebaseConfig);
+                    auth = getAuth(app);
+
+                    if (!authListenerAttached) {
+                        authListenerAttached = true;
+                        onAuthStateChanged(auth, (user) => {
+                            currentUser = user;
+                            if (user && db) {
+                                transportMode = 'FIREBASE';
+                                onlineReady = true;
+                                setOnlineStatus('ready', '🟢 Sẵn sàng Online');
+                            }
+                        });
+                    }
+
+                    if (!db) {
+                        try {
+                            db = initializeFirestore(app, { experimentalAutoDetectLongPolling: true });
+                        } catch (fsErr) {
+                            db = getFirestore(app);
+                        }
+                    }
+
+                    await ensureAuth();
+                    transportMode = 'FIREBASE';
+                    onlineReady = true;
+                    setOnlineStatus('ready', '🟢 Sẵn sàng Online');
+                    return true;
+                } catch (err) {
+                    console.warn("Firebase fallback to PeerJS:", err);
+                }
+            }
+
+            // Tự động chuyển sang PeerJS P2P khi không có __firebase_config
+            if (typeof Peer !== 'undefined') {
+                transportMode = 'PEERJS';
+                onlineReady = true;
+                setOnlineStatus('ready', '🟢 Sẵn sàng Online');
+                return true;
+            }
+
+            onlineReady = false;
+            setOnlineStatus('connecting', '🟡 Đang kết nối...');
+            return false;
+        }
+
+        async function ensureAuth() {
+            if (!auth) throw new Error('auth-not-initialized');
+            if (auth.currentUser) {
+                currentUser = auth.currentUser;
+                return currentUser;
+            }
+            if (authPromise) return authPromise;
+
+            authPromise = (async () => {
+                let lastErr = null;
+                for (let attempt = 1; attempt <= 3; attempt++) {
+                    try {
+                        if (typeof __initial_auth_token !== 'undefined' && __initial_auth_token) {
+                            try {
+                                const cred = await signInWithCustomToken(auth, __initial_auth_token);
+                                currentUser = cred.user;
+                                return currentUser;
+                            } catch (tokenErr) {}
+                        }
+                        const cred = await signInAnonymously(auth);
+                        currentUser = cred.user;
+                        return currentUser;
+                    } catch (err) {
+                        lastErr = err;
+                        if (attempt < 3) await new Promise(r => setTimeout(r, 800 * attempt));
+                    }
+                }
+                throw lastErr || new Error('auth-failed');
+            })();
+
+            try {
+                return await authPromise;
+            } finally {
+                authPromise = null;
+            }
+        }
+
+        /**
+         * Làm sạch dữ liệu bằng JSON.parse(JSON.stringify) trước khi gửi
+         */
+        function sanitizeForFirestore(payload) {
+            return JSON.parse(JSON.stringify(payload, (k, v) => (v === undefined || Number.isNaN(v)) ? null : v));
+        }
+
+        function getRoomDocRef(code) {
+            return doc(db, 'artifacts', appId, 'public', 'data', 'kot_rooms', code);
+        }
+
+        function cleanupPeer() {
+            peerHostConns.forEach(c => { try { c.close(); } catch (e) {} });
+            peerHostConns = [];
+            if (peerGuestConn) { try { peerGuestConn.close(); } catch (e) {} peerGuestConn = null; }
+            if (peerInstance) { try { peerInstance.destroy(); } catch (e) {} peerInstance = null; }
+        }
+
+        function broadcastPeerState() {
+            if (!game) return;
+            const clean = sanitizeForFirestore(game);
+            peerHostConns = peerHostConns.filter(c => c && c.open);
+            peerHostConns.forEach(c => {
+                try { c.send({ type: 'STATE', game: clean }); } catch (e) {}
+            });
+            applyIncomingOnlineState(clean);
+        }
+
+        function applyIncomingOnlineState(data) {
+            game = data;
+            if (game.status === 'LOBBY') {
+                showScreen('screen-lobby');
+                renderLobby();
+            } else {
+                showScreen('screen-game');
+                handleIncomingOnlineState();
+            }
+        }
+
+        /* =========================================
+           2. DỮ LIỆU 7 QUÁI VẬT & 24 THẺ SỨC MẠNH
+           ========================================= */
+        const MONSTERS = [
+            { id: 'gigazaur', name: 'Gigazaur', emoji: '🦖', color: 'from-emerald-500 to-green-700', desc: 'Khủng Long Bạo Chúa' },
+            { id: 'cyberkitty', name: 'Cyber Kitty', emoji: '🐱', color: 'from-pink-500 to-fuchsia-700', desc: 'Mèo Máy Siêu Thanh' },
+            { id: 'spacepenguin', name: 'Space Penguin', emoji: '🐧', color: 'from-cyan-500 to-blue-700', desc: 'Chim Cánh Cụt Vũ Trụ' },
+            { id: 'alienoid', name: 'Alienoid', emoji: '👽', color: 'from-lime-500 to-teal-700', desc: 'Quái Vật Ngoài Hành Tinh' },
+            { id: 'mekadragon', name: 'Meka Dragon', emoji: '🐉', color: 'from-rose-500 to-red-700', desc: 'Rồng Cơ Khí Phun Lửa' },
+            { id: 'theking', name: 'The King', emoji: '🦍', color: 'from-amber-500 to-orange-700', desc: 'Vua Khỉ Đột Khổng Lồ' },
+            { id: 'kraken', name: 'Kraken', emoji: '🐙', color: 'from-violet-500 to-purple-800', desc: 'Bạch Tuộc Khổng Lồ' }
+        ];
+
+        const DICE_FACES = ['1', '2', '3', 'energy', 'heart', 'claw'];
+
+        const POWER_CARDS_MASTER = [
+            // --- DÙNG NGAY (DISCARD) ---
+            { id: 'energize', name: 'Tăng Tốc', cost: 8, type: 'discard', desc: 'Nhận ngay +9 Năng lượng ⚡.' },
+            { id: 'heal', name: 'Hồi Phục', cost: 3, type: 'discard', desc: 'Hồi ngay +2 Máu ❤️ (có tác dụng ngay cả khi đang ở trong Tokyo).' },
+            { id: 'apartment', name: 'Chung Cư', cost: 5, type: 'discard', desc: 'Nhận ngay +3 Sao ⭐.' },
+            { id: 'commuter_train', name: 'Tàu Điện', cost: 4, type: 'discard', desc: 'Nhận ngay +2 Sao ⭐.' },
+            { id: 'skyscraper', name: 'Tòa Nhà Chọc Trời', cost: 6, type: 'discard', desc: 'Nhận ngay +4 Sao ⭐.' },
+            { id: 'nuclear_plant', name: 'Nhà Máy Hạt Nhân', cost: 6, type: 'discard', desc: 'Nhận ngay +2 Sao ⭐ và hồi +3 Máu ❤️.' },
+            { id: 'high_bombing', name: 'Đánh Bom Tầm Cao', cost: 4, type: 'discard', desc: 'TẤT CẢ quái vật (bao gồm cả bạn) đều nhận 3 sát thương 💥!' },
+            { id: 'corner_store', name: 'Cửa Hàng Góc Phố', cost: 3, type: 'discard', desc: 'Nhận ngay +1 Sao ⭐.' },
+            { id: 'gas_refinery', name: 'Nhà Máy Lọc Dầu', cost: 6, type: 'discard', desc: 'Nhận +2 Sao ⭐ và gây 3 sát thương cho tất cả đối thủ.' },
+            { id: 'vast_storm', name: 'Cơn Bão Lớn', cost: 6, type: 'discard', desc: 'Nhận +2 Sao ⭐. Tất cả đối thủ bị mất một nửa số ⚡ (làm tròn xuống).' },
+            { id: 'jet_fighters', name: 'Máy Bay Phản Lực', cost: 5, type: 'discard', desc: 'Nhận ngay +5 Sao ⭐ nhưng bạn tự nhận 4 sát thương 💥.' },
+
+            // --- DUY TRÌ (KEEP) ---
+            { id: 'extra_head', name: 'Thêm Đầu', cost: 7, type: 'keep', desc: 'Được tung thêm +1 viên xúc xắc mỗi lượt.' },
+            { id: 'giant_brain', name: 'Não Khổng Lồ', cost: 5, type: 'keep', desc: 'Được thêm +1 lần tung lại xúc xắc mỗi lượt.' },
+            { id: 'acid_attack', name: 'Tấn Công Axit', cost: 6, type: 'keep', desc: 'Cộng thêm +1 sát thương mỗi lượt (kể cả khi không tung ra 🐾).' },
+            { id: 'armor_plating', name: 'Giáp Sắt', cost: 4, type: 'keep', desc: 'Chặn hoàn toàn sát thương nếu bạn chỉ bị nhận đúng 1 sát thương.' },
+            { id: 'spiked_tail', name: 'Đuôi Gai', cost: 5, type: 'keep', desc: 'Khi tung ra ít nhất 1 🐾, gây thêm +1 sát thương.' },
+            { id: 'urbavore', name: 'Kẻ Phàm Ăn Đô Thị', cost: 4, type: 'keep', desc: 'Đầu lượt ở Tokyo nhận thêm +1⭐; khi ở Tokyo và tung ra 🐾 gây thêm +1 sát thương.' },
+            { id: 'regeneration', name: 'Tái Tạo', cost: 4, type: 'keep', desc: 'Mỗi khi hồi máu bằng xúc xắc ❤️ (ngoài Tokyo), hồi thêm +1❤️.' },
+            { id: 'solar_powered', name: 'Năng Lượng Mặt Trời', cost: 2, type: 'keep', desc: 'Nếu kết thúc lượt với 0⚡, nhận ngay +1⚡.' },
+            { id: 'even_bigger', name: 'To Lớn Hơn', cost: 4, type: 'keep', desc: 'Tăng giới hạn Máu tối đa thêm +2 (12❤️) và hồi ngay +2❤️ khi mua.' },
+            { id: 'alpha_monster', name: 'Quái Vật Đầu Đàn', cost: 5, type: 'keep', desc: 'Nhận ngay +1⭐ mỗi khi bạn tung ra ít nhất 1 mặt 🐾.' },
+            { id: 'alien_metabolism', name: 'Trao Đổi Chất', cost: 3, type: 'keep', desc: 'Giảm 1⚡ chi phí khi mua mọi Thẻ Sức Mạnh (tối thiểu 1⚡).' },
+            { id: 'energy_hoarder', name: 'Tích Trữ Năng Lượng', cost: 3, type: 'keep', desc: 'Cuối lượt, nhận +1⭐ cho mỗi 6⚡ bạn đang sở hữu.' },
+            { id: 'jets', name: 'Động Cơ Phản Lực', cost: 5, type: 'keep', desc: 'Khi bạn chọn Rút lui khỏi Tokyo, bạn được hồi lại 1❤️ vừa mất.' }
+        ];
+
+        /* =========================================
+           3. ÂM THANH & HIỆU ỨNG BỊ ĐÁNH (CHỚP ĐỎ + RUNG)
+           ========================================= */
+        let soundEnabled = true;
+        let synth = null;
+
+        function initAudio() {
+            if (!synth && typeof Tone !== 'undefined') {
+                synth = new Tone.PolySynth(Tone.Synth).toDestination();
+                synth.volume.value = -9;
+            }
+        }
+
+        function playSound(type) {
+            if (!soundEnabled) return;
+            try {
+                initAudio();
+                if (Tone.context.state !== 'running') Tone.start();
+                if (!synth) return;
+                const now = Tone.now();
+                if (type === 'roll') synth.triggerAttackRelease(['C4', 'E4', 'G4'], '16n', now);
+                else if (type === 'lock') synth.triggerAttackRelease('A5', '32n', now);
+                else if (type === 'tick') synth.triggerAttackRelease('C6', '64n', now, 0.25);
+                else if (type === 'attack') {
+                    synth.triggerAttackRelease(['C2', 'F#2', 'G#1'], '8n', now);
+                } else if (type === 'buy') synth.triggerAttackRelease(['E5', 'G#5', 'B5'], '16n', now);
+                else if (type === 'tokyo') synth.triggerAttackRelease(['D4', 'A4', 'D5'], '8n', now);
+                else if (type === 'win') {
+                    synth.triggerAttackRelease(['C4', 'E4', 'G4', 'C5'], '4n', now);
+                    synth.triggerAttackRelease(['E4', 'G4', 'B4', 'E5'], '4n', now + 0.25);
+                    synth.triggerAttackRelease(['G4', 'B4', 'D5', 'G5'], '2n', now + 0.5);
+                }
+            } catch (e) {}
+        }
+
+        window.toggleSound = function () {
+            soundEnabled = !soundEnabled;
+            document.getElementById('sound-toggle-btn').textContent = soundEnabled ? '🔊 Âm thanh' : '🔇 Đã tắt';
+        };
+
+        /**
+         * Hiệu ứng CHỚP ĐỎ & RUNG MÀN HÌNH + RUNG ĐIỆN THOẠI theo đúng số máu bị trừ (amount)
+         */
+        let lastProcessedHitId = null;
+
+        function triggerDamageFeedback(amount) {
+            if (!amount || amount <= 0) return;
+            const pulses = Math.min(amount, 8); // Tối đa 8 nhịp để không bị kẹt màn hình
+
+            // 1. Rung phần cứng điện thoại đúng N nhịp
+            if (navigator.vibrate) {
+                const pattern = [];
+                for (let i = 0; i < pulses; i++) {
+                    pattern.push(130);
+                    if (i < pulses - 1) pattern.push(75);
+                }
+                try { navigator.vibrate(pattern); } catch (e) {}
+            }
+
+            // 2. Chữ nổi "-N ❤️"
+            const overlay = document.getElementById('damage-flash-overlay');
+            const floatText = document.getElementById('damage-float-text');
+            floatText.textContent = `-${amount} ❤️`;
+            floatText.classList.remove('hidden', 'float-damage-anim');
+            void floatText.offsetWidth;
+            floatText.classList.add('float-damage-anim');
+
+            // 3. Chớp đỏ & Rung màn hình lặp lại đúng N nhịp
+            const body = document.getElementById('app-body');
+            const shakeClass = amount >= 3 ? 'shake-heavy' : 'shake-light';
+
+            for (let i = 0; i < pulses; i++) {
+                setTimeout(() => {
+                    overlay.style.opacity = '1';
+                    body.classList.remove('shake-light', 'shake-heavy');
+                    void body.offsetWidth;
+                    body.classList.add(shakeClass);
+                    playSound('attack');
+
+                    setTimeout(() => {
+                        overlay.style.opacity = '0';
+                    }, 125);
+                }, i * 240);
+            }
+
+            setTimeout(() => {
+                body.classList.remove('shake-light', 'shake-heavy');
+                floatText.classList.add('hidden');
+            }, pulses * 240 + 400);
+        }
+
+        function triggerCardHitFlash(playerId) {
+            const cardEl = document.getElementById(`player-card-${playerId}`);
+            if (!cardEl) return;
+            cardEl.classList.remove('card-hit-flash');
+            void cardEl.offsetWidth;
+            cardEl.classList.add('card-hit-flash');
+        }
+
+        function showToast(msg, bgClass = 'bg-yellow-400 text-slate-950') {
+            const container = document.getElementById('toast-container');
+            const el = document.createElement('div');
+            el.className = `${bgClass} font-black text-xs sm:text-sm px-4 py-2.5 rounded-xl comic-box-sm text-center shadow-xl transition-all`;
+            el.textContent = msg;
+            container.appendChild(el);
+            setTimeout(() => {
+                el.style.opacity = '0';
+                setTimeout(() => el.remove(), 300);
+            }, 2600);
+        }
+
+        /* =========================================
+           4. TRẠNG THÁI CHUNG (ONLINE / OFFLINE)
+           ========================================= */
+        let mode = 'OFFLINE'; // 'OFFLINE' hoặc 'ONLINE'
+        let roomCode = null;
+        let roomUnsubscribe = null;
+        let offlinePlayerCount = 4;
+        let game = null;
+        let botTimer = null;
+        let myAssignedNotified = false;
+
+        // Biến quản lý đồng hồ đếm ngược 40s & 15s
+        const TURN_TIME_LIMIT_MS = 40000;
+        const YIELD_TIME_LIMIT_MS = 15000;
+        let countdownInterval = null;
+        let lastTickSecond = -1;
+        let isAutoHandlingTimeout = false;
+        let isAutoHandlingYield = false;
+
+        function getMyUid() {
+            if (mode === 'ONLINE') {
+                if (transportMode === 'FIREBASE') return currentUser ? currentUser.uid : null;
+                return peerClientUid;
+            }
+            return 'local-human';
+        }
+
+        function isHost() {
+            if (!game) return false;
+            return game.hostUid === getMyUid();
+        }
+
+        function getMyPlayer() {
+            if (!game || !game.players) return null;
+            return game.players.find(p => p.uid === getMyUid()) || null;
+        }
+
+        function canIControlCurrentTurn() {
+            if (!game || game.status !== 'PLAYING') return false;
+            const current = game.players[game.currentPlayerIdx];
+            if (!current) return false;
+            if (current.isBot) return false; // Bot tự chạy trên máy Host
+            return current.uid === getMyUid();
+        }
+
+        function renderOfflineSelector() {
+            const container = document.getElementById('offline-count-btns');
+            document.getElementById('offline-count-label').textContent = `${offlinePlayerCount} Quái vật`;
+            container.innerHTML = '';
+            for (let n = 2; n <= 7; n++) {
+                const active = offlinePlayerCount === n;
+                const btn = document.createElement('button');
+                btn.className = `py-1.5 rounded-lg font-black text-sm comic-btn ${active ? 'bg-yellow-400 text-slate-950' : 'bg-slate-800 text-white'}`;
+                btn.textContent = n;
+                btn.onclick = () => {
+                    offlinePlayerCount = n;
+                    renderOfflineSelector();
+                };
+                container.appendChild(btn);
+            }
+        }
+
+        /* =========================================
+           5. QUẢN LÝ PHÒNG ONLINE (FIREBASE & PEERJS P2P)
+           ========================================= */
+        function generateRoomCode() {
+            const chars = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
+            let code = '';
+            for (let i = 0; i < 6; i++) code += chars[Math.floor(Math.random() * chars.length)];
+            return code;
+        }
+
+        async function syncGameToFirestore() {
+            if (mode !== 'ONLINE' || !roomCode || !game) return;
+            const clean = sanitizeForFirestore(game);
+
+            if (transportMode === 'PEERJS') {
+                if (isHost()) {
+                    broadcastPeerState();
+                } else if (peerGuestConn && peerGuestConn.open) {
+                    peerGuestConn.send({ type: 'STATE_UPDATE', game: clean });
+                }
+                return;
+            }
+
+            try {
+                if (!onlineReady || !db) {
+                    const ok = await initOnlineEngine();
+                    if (!ok || transportMode !== 'FIREBASE') return;
+                }
+                await ensureAuth();
+                await setDoc(getRoomDocRef(roomCode), clean);
+            } catch (err) {
+                console.error("Sync Firestore error:", err);
+                showToast('⚠️ Đang đồng bộ lại kết nối mạng...', 'bg-amber-400 text-black');
+            }
+        }
+
+        window.createOnlineRoom = async function () {
+            if (!onlineReady) {
+                const ok = await initOnlineEngine();
+                if (!ok) {
+                    showToast('⚠️ Đang kết nối máy chủ Online, vui lòng thử lại sau giây lát!', 'bg-amber-400 text-black');
+                    return;
+                }
+            }
+
+            const nickname = document.getElementById('player-nickname').value.trim() || 'Kaiju Master';
+            mode = 'ONLINE';
+            roomCode = generateRoomCode();
+            myAssignedNotified = false;
+            const myUid = getMyUid();
+
+            const initialRoom = {
+                roomCode: roomCode,
+                hostUid: myUid,
+                status: 'LOBBY',
+                lobbyPlayers: [
+                    { uid: myUid, name: nickname, isBot: false }
+                ],
+                turnNumber: 1,
+                currentPlayerIdx: 0,
+                phase: 'ROLL',
+                players: [],
+                tokyoCity: null,
+                tokyoBay: null,
+                bayOpen: false,
+                dice: [],
+                rollsLeft: 3,
+                hasRolledOnce: false,
+                pendingYieldQueue: [],
+                pendingAttackerId: null,
+                deck: [],
+                discardPile: [],
+                shop: [],
+                logs: [],
+                lastHitEvent: null,
+                winnerInfo: null,
+                turnDeadline: null,
+                yieldDeadline: null,
+                autoEndAfterResolve: false
+            };
+
+            if (transportMode === 'PEERJS') {
+                cleanupPeer();
+                showToast('🟡 Đang mở phòng Online...', 'bg-amber-400 text-black');
+                peerInstance = new Peer(`kot-room-${roomCode}`);
+                peerInstance.on('open', () => {
+                    game = initialRoom;
+                    showScreen('screen-lobby');
+                    renderLobby();
+                    showToast(`✨ Đã tạo phòng ${roomCode}! Chia sẻ mã hoặc link cho bạn bè.`, 'bg-cyan-400 text-slate-950');
+                });
+                peerInstance.on('connection', (conn) => {
+                    peerHostConns.push(conn);
+                    conn.on('data', (msg) => {
+                        if (!msg || !game) return;
+                        if (msg.type === 'JOIN' && msg.player) {
+                            const exists = (game.lobbyPlayers || []).some(p => p.uid === msg.player.uid);
+                            if (game.status !== 'LOBBY' && !exists) {
+                                conn.send({ type: 'ERROR', message: 'Phòng này đã bắt đầu trận đấu rồi!' });
+                                return;
+                            }
+                            if (!exists) {
+                                if (game.lobbyPlayers.length >= 7) {
+                                    conn.send({ type: 'ERROR', message: 'Phòng đã đủ tối đa 7 người chơi!' });
+                                    return;
+                                }
+                                game.lobbyPlayers.push(msg.player);
+                            }
+                            broadcastPeerState();
+                        } else if (msg.type === 'STATE_UPDATE' && msg.game) {
+                            game = msg.game;
+                            broadcastPeerState();
+                        }
+                    });
+                    conn.on('close', () => {
+                        peerHostConns = peerHostConns.filter(c => c !== conn);
+                    });
+                });
+                peerInstance.on('error', (err) => {
+                    console.error('PeerJS Host error:', err);
+                    showToast('⚠️ Lỗi tạo phòng P2P, vui lòng bấm Tạo phòng lại!', 'bg-rose-500 text-white');
+                });
+                return;
+            }
+
+            try {
+                await ensureAuth();
+                await setDoc(getRoomDocRef(roomCode), sanitizeForFirestore(initialRoom));
+                subscribeToRoom(roomCode);
+                showScreen('screen-lobby');
+                showToast(`✨ Đã tạo phòng ${roomCode}! Chia sẻ mã cho bạn bè.`, 'bg-cyan-400 text-slate-950');
+            } catch (err) {
+                console.error(err);
+                showToast('❌ Không thể tạo phòng lúc này, vui lòng thử lại!', 'bg-rose-500 text-white');
+            }
+        };
+
+        window.joinOnlineRoom = async function () {
+            if (!onlineReady) {
+                const ok = await initOnlineEngine();
+                if (!ok) {
+                    showToast('⚠️ Đang kết nối máy chủ Online, vui lòng thử lại!', 'bg-amber-400 text-black');
+                    return;
+                }
+            }
+
+            const code = document.getElementById('join-room-input').value.trim().toUpperCase();
+            if (code.length < 4) {
+                showToast('⚠️ Vui lòng nhập mã phòng 6 ký tự hợp lệ!', 'bg-amber-400 text-black');
+                return;
+            }
+            const nickname = document.getElementById('player-nickname').value.trim() || 'Kaiju Player';
+
+            if (transportMode === 'PEERJS') {
+                cleanupPeer();
+                mode = 'ONLINE';
+                roomCode = code;
+                myAssignedNotified = false;
+                showToast(`🟡 Đang kết nối vào phòng ${code}...`, 'bg-amber-400 text-black');
+
+                peerInstance = new Peer();
+                peerInstance.on('open', () => {
+                    peerGuestConn = peerInstance.connect(`kot-room-${code}`, { reliable: true });
+                    peerGuestConn.on('open', () => {
+                        peerGuestConn.send({
+                            type: 'JOIN',
+                            player: { uid: getMyUid(), name: nickname, isBot: false }
+                        });
+                        showToast(`✅ Đã tham gia phòng ${code}!`, 'bg-emerald-400 text-black');
+                    });
+                    peerGuestConn.on('data', (msg) => {
+                        if (!msg) return;
+                        if (msg.type === 'ERROR') {
+                            showToast(`⚠️ ${msg.message}`, 'bg-rose-500 text-white');
+                            exitToHome();
+                        } else if (msg.type === 'STATE' && msg.game) {
+                            applyIncomingOnlineState(msg.game);
+                        }
+                    });
+                    peerGuestConn.on('close', () => {
+                        if (mode === 'ONLINE' && roomCode === code) {
+                            showToast('⚠️ Chủ phòng đã đóng kết nối.', 'bg-rose-500 text-white');
+                            exitToHome();
+                        }
+                    });
+                });
+                peerInstance.on('error', (err) => {
+                    console.error('PeerJS Guest error:', err);
+                    showToast('❌ Không tìm thấy phòng với mã này!', 'bg-rose-500 text-white');
+                });
+                return;
+            }
+
+            try {
+                await ensureAuth();
+                const snap = await getDoc(getRoomDocRef(code));
+                if (!snap.exists()) {
+                    showToast('❌ Không tìm thấy phòng với mã này!', 'bg-rose-500 text-white');
+                    return;
+                }
+                const data = snap.data();
+                const alreadyIn = (data.lobbyPlayers || []).some(p => p.uid === currentUser.uid) ||
+                                  (data.players || []).some(p => p.uid === currentUser.uid);
+
+                if (data.status !== 'LOBBY' && !alreadyIn) {
+                    showToast('⚠️ Phòng này đã bắt đầu trận đấu rồi!', 'bg-amber-400 text-black');
+                    return;
+                }
+
+                if (!alreadyIn) {
+                    if ((data.lobbyPlayers || []).length >= 7) {
+                        showToast('⚠️ Phòng đã đủ tối đa 7 người chơi!', 'bg-rose-500 text-white');
+                        return;
+                    }
+                    data.lobbyPlayers.push({ uid: currentUser.uid, name: nickname, isBot: false });
+                    await setDoc(getRoomDocRef(code), sanitizeForFirestore(data));
+                }
+
+                mode = 'ONLINE';
+                roomCode = code;
+                myAssignedNotified = false;
+                subscribeToRoom(code);
+                showScreen(data.status === 'LOBBY' ? 'screen-lobby' : 'screen-game');
+                showToast(`✅ Đã tham gia phòng ${code}!`, 'bg-emerald-400 text-black');
+            } catch (err) {
+                console.error(err);
+                showToast('❌ Lỗi khi tham gia phòng, vui lòng thử lại!', 'bg-rose-500 text-white');
+            }
+        };
+
+        function subscribeToRoom(code) {
+            if (roomUnsubscribe) roomUnsubscribe();
+            roomUnsubscribe = onSnapshot(getRoomDocRef(code), (snap) => {
+                setOnlineStatus('ready', '🟢 Sẵn sàng Online');
+                if (!snap.exists()) {
+                    showToast('Phòng đã bị đóng.', 'bg-rose-500 text-white');
+                    exitToHome();
+                    return;
+                }
+                applyIncomingOnlineState(snap.data());
+            }, (err) => {
+                console.error("onSnapshot error:", err);
+                setOnlineStatus('connecting', '🟡 Đang kết nối lại...');
+                setTimeout(() => {
+                    if (mode === 'ONLINE' && roomCode === code && transportMode === 'FIREBASE') {
+                        subscribeToRoom(code);
+                    }
+                }, 2500);
+            });
+        }
+
+        function handleIncomingOnlineState() {
+            // Thông báo nhân vật ngẫu nhiên nhận được (chỉ 1 lần khi vào trận)
+            if (!myAssignedNotified) {
+                const me = getMyPlayer();
+                if (me) {
+                    myAssignedNotified = true;
+                    showToast(`🎲 Bạn nhận được quái vật: ${me.emoji} ${me.name}!`, 'bg-yellow-400 text-slate-950');
+                }
+            }
+
+            // Kiểm tra sự kiện bị đánh để kích hoạt Chớp Đỏ & Rung đúng người bị đánh
+            if (game.lastHitEvent && game.lastHitEvent.id !== lastProcessedHitId) {
+                lastProcessedHitId = game.lastHitEvent.id;
+                const me = getMyPlayer();
+                (game.lastHitEvent.targets || []).forEach(t => {
+                    setTimeout(() => triggerCardHitFlash(t.playerId), 50);
+                    if (me && t.playerId === me.id && t.amount > 0) {
+                        triggerDamageFeedback(t.amount);
+                    }
+                });
+            }
+
+            renderAll();
+
+            // Kiểm tra Modal Ở lại / Rút lui Tokyo
+            if (game.phase === 'YIELD_WAIT' && game.pendingYieldQueue && game.pendingYieldQueue.length > 0) {
+                const targetId = game.pendingYieldQueue[0];
+                const target = getPlayer(targetId);
+                if (target && !target.isBot && target.uid === getMyUid()) {
+                    showYieldModalFor(target);
+                } else {
+                    document.getElementById('yield-modal').classList.add('hidden');
+                    if (isHost() && target && target.isBot) {
+                        clearTimeout(botTimer);
+                        botTimer = setTimeout(() => botDecideYield(target), 700);
+                    }
+                }
+            } else {
+                document.getElementById('yield-modal').classList.add('hidden');
+            }
+
+            // Nếu là Host và đến lượt Bot AI -> Host điều khiển Bot
+            if (isHost() && game.status === 'PLAYING') {
+                const current = game.players[game.currentPlayerIdx];
+                if (current && current.isBot) {
+                    if (game.phase === 'ROLL') {
+                        clearTimeout(botTimer);
+                        botTimer = setTimeout(() => runHardBotRollStep(), 750);
+                    } else if (game.phase === 'BUY') {
+                        clearTimeout(botTimer);
+                        botTimer = setTimeout(() => runHardBotBuyStep(), 750);
+                    }
+                }
+            }
+
+            // Hiển thị Modal Chiến Thắng nếu kết thúc
+            if (game.status === 'GAME_OVER') {
+                showVictoryModalFromState();
+            } else {
+                document.getElementById('victory-modal').classList.add('hidden');
+            }
+        }
+
+        function renderLobby() {
+            document.getElementById('lobby-room-code').textContent = game.roomCode;
+            const list = game.lobbyPlayers || [];
+            document.getElementById('lobby-player-count').textContent = `Người chơi: ${list.length} / 7`;
+
+            const container = document.getElementById('lobby-players-list');
+            container.innerHTML = list.map((p, idx) => `
+                <div class="bg-slate-800 rounded-xl comic-box-sm p-3 flex items-center justify-between">
+                    <div class="flex items-center gap-2.5">
+                        <span class="w-8 h-8 rounded-lg bg-slate-950 border border-black flex items-center justify-center font-black text-sm text-yellow-400">#${idx + 1}</span>
+                        <div>
+                            <div class="font-extrabold text-sm text-white">${p.isBot ? '🤖 ' + p.name : '👤 ' + p.name}</div>
+                            <div class="text-[11px] font-bold ${p.uid === game.hostUid ? 'text-yellow-400' : p.isBot ? 'text-rose-400' : 'text-cyan-300'}">
+                                ${p.uid === game.hostUid ? '👑 Chủ phòng' : p.isBot ? 'Bot AI (Khó)' : 'Sẵn sàng'}
+                            </div>
+                        </div>
+                    </div>
+                    <span class="text-xs font-bold text-slate-400">🎲 Ngẫu nhiên</span>
+                </div>
+            `).join('');
+
+            const hostControls = document.getElementById('lobby-host-controls');
+            const guestWait = document.getElementById('lobby-guest-wait');
+            if (isHost()) {
+                hostControls.classList.remove('hidden');
+                guestWait.classList.add('hidden');
+                document.getElementById('btn-lobby-start').disabled = list.length < 2;
+            } else {
+                hostControls.classList.add('hidden');
+                guestWait.classList.remove('hidden');
+            }
+        }
+
+        window.lobbyAddBot = async function () {
+            if (!isHost() || game.lobbyPlayers.length >= 7) return;
+            const botNum = game.lobbyPlayers.filter(p => p.isBot).length + 1;
+            game.lobbyPlayers.push({
+                uid: `bot-${Date.now()}-${botNum}`,
+                name: `Bot ${botNum} (Khó)`,
+                isBot: true
+            });
+            await syncGameToFirestore();
+        };
+
+        window.lobbyRemoveBot = async function () {
+            if (!isHost()) return;
+            const idx = [...game.lobbyPlayers].reverse().findIndex(p => p.isBot);
+            if (idx === -1) return;
+            const realIdx = game.lobbyPlayers.length - 1 - idx;
+            game.lobbyPlayers.splice(realIdx, 1);
+            await syncGameToFirestore();
+        };
+
+        window.hostStartOnlineGame = async function () {
+            if (!isHost() || game.lobbyPlayers.length < 2) return;
+            setupMatchState(game.lobbyPlayers);
+            await syncGameToFirestore();
+        };
+
+        window.copyRoomCode = function () {
+            if (!roomCode) return;
+            const ta = document.createElement('textarea');
+            ta.value = roomCode;
+            ta.style.position = 'fixed';
+            ta.style.left = '-9999px';
+            document.body.appendChild(ta);
+            ta.select();
+            try {
+                document.execCommand('copy');
+                showToast(`📋 Đã sao chép mã phòng: ${roomCode}`, 'bg-emerald-400 text-black');
+            } catch (e) {
+                showToast(`Mã phòng của bạn: ${roomCode}`, 'bg-yellow-400 text-black');
+            }
+            document.body.removeChild(ta);
+        };
+
+        window.copyInviteLink = function () {
+            if (!roomCode) return;
+            const url = `${window.location.origin}${window.location.pathname}?room=${roomCode}`;
+            const ta = document.createElement('textarea');
+            ta.value = url;
+            ta.style.position = 'fixed';
+            ta.style.left = '-9999px';
+            document.body.appendChild(ta);
+            ta.select();
+            try {
+                document.execCommand('copy');
+                showToast(`🔗 Đã sao chép link mời phòng ${roomCode}!`, 'bg-emerald-400 text-black');
+            } catch (e) {
+                showToast(`Link mời: ${url}`, 'bg-cyan-400 text-slate-950');
+            }
+            document.body.removeChild(ta);
+        };
+
+        /* =========================================
+           6. KHỞI TẠO TRẬN ĐẤU (CHIA NHÂN VẬT NGẪU NHIÊN & OFFLINE)
+           ========================================= */
+        function shuffle(arr) {
+            const copy = [...arr];
+            for (let i = copy.length - 1; i > 0; i--) {
+                const j = Math.floor(Math.random() * (i + 1));
+                [copy[i], copy[j]] = [copy[j], copy[i]];
+            }
+            return copy;
+        }
+
+        function setupMatchState(participants) {
+            const shuffledMonsters = shuffle(MONSTERS);
+            const shuffledOrder = shuffle(participants);
+
+            const players = shuffledOrder.map((part, idx) => {
+                const m = shuffledMonsters[idx % shuffledMonsters.length];
+                return {
+                    id: idx,
+                    uid: part.uid,
+                    playerName: part.name,
+                    isBot: !!part.isBot,
+                    monsterId: m.id,
+                    name: m.name,
+                    emoji: m.emoji,
+                    color: m.color,
+                    hp: 10,
+                    maxHp: 10,
+                    vp: 0,
+                    energy: 0,
+                    alive: true,
+                    keepCards: []
+                };
+            });
+
+            const deck = shuffle(POWER_CARDS_MASTER.map(c => ({ ...c })));
+            const shop = [deck.pop(), deck.pop(), deck.pop()];
+
+            const base = game || {
+                roomCode: roomCode,
+                hostUid: getMyUid(),
+                lobbyPlayers: participants
+            };
+
+            game = {
+                ...base,
+                status: 'PLAYING',
+                turnNumber: 1,
+                currentPlayerIdx: 0,
+                phase: 'ROLL',
+                players: players,
+                tokyoCity: null,
+                tokyoBay: null,
+                bayOpen: players.length >= 5,
+                dice: [],
+                rollsLeft: 3,
+                hasRolledOnce: false,
+                pendingYieldQueue: [],
+                pendingAttackerId: null,
+                deck: deck,
+                discardPile: [],
+                shop: shop,
+                logs: [],
+                lastHitEvent: null,
+                winnerInfo: null,
+                turnDeadline: null,
+                yieldDeadline: null,
+                autoEndAfterResolve: false
+            };
+
+            addLog(`🔥 TRẬN ĐẤU BẮT ĐẦU! (${players.length} quái vật, chia nhân vật ngẫu nhiên)`, 'text-yellow-400 font-black');
+            if (game.bayOpen) {
+                addLog('🌊 Có từ 5–7 quái vật: Vịnh Tokyo ĐANG MỞ!', 'text-cyan-300 font-bold');
+            }
+            beginTurnForCurrentPlayer();
+        }
+
+        window.startOfflineGame = function () {
+            mode = 'OFFLINE';
+            roomCode = null;
+            myAssignedNotified = false;
+            const nickname = document.getElementById('player-nickname').value.trim() || 'Bạn';
+
+            const participants = [
+                { uid: 'local-human', name: nickname, isBot: false }
+            ];
+            for (let i = 1; i < offlinePlayerCount; i++) {
+                participants.push({
+                    uid: `bot-offline-${i}`,
+                    name: `Bot ${i} (Khó)`,
+                    isBot: true
+                });
+            }
+
+            game = null;
+            setupMatchState(participants);
+            showScreen('screen-game');
+            const me = getMyPlayer();
+            if (me) showToast(`🎲 Bạn nhận được quái vật: ${me.emoji} ${me.name}!`, 'bg-yellow-400 text-slate-950');
+            commitState();
+        };
+
+        /* =========================================
+           7. CÁC HÀM TIỆN ÍCH CỐT LÕI CỦA GAME
+           ========================================= */
+        function getPlayer(id) {
+            if (!game || !game.players) return null;
+            return game.players.find(p => p.id === id) || null;
+        }
+
+        function getAlivePlayers() {
+            if (!game || !game.players) return [];
+            return game.players.filter(p => p.alive);
+        }
+
+        function isInTokyo(playerId) {
+            if (!game) return false;
+            return game.tokyoCity === playerId || (game.bayOpen && game.tokyoBay === playerId);
+        }
+
+        function hasKeepCard(player, cardId) {
+            if (!player || !player.keepCards) return false;
+            return player.keepCards.some(c => c.id === cardId);
+        }
+
+        function countKeepCard(player, cardId) {
+            if (!player || !player.keepCards) return 0;
+            return player.keepCards.filter(c => c.id === cardId).length;
+        }
+
+        function addLog(message, colorClass = 'text-slate-200') {
+            if (!game) return;
+            if (!game.logs) game.logs = [];
+            game.logs.unshift({
+                message,
+                colorClass,
+                time: `L${game.turnNumber || 1}`
+            });
+            if (game.logs.length > 30) game.logs.pop();
+        }
+
+        /* =========================================
+           13. ĐỒNG HỒ ĐẾM NGƯỢC 40 GIÂY & 15 GIÂY TOKYO
+           ========================================= */
+        function startCountdownLoop() {
+            if (countdownInterval) clearInterval(countdownInterval);
+            countdownInterval = setInterval(updateCountdownTimers, 250);
+        }
+
+        function updateCountdownTimers() {
+            const timerBox = document.getElementById('turn-timer-box');
+            const timerText = document.getElementById('turn-timer-text');
+            const timerBarWrap = document.getElementById('turn-timer-bar-wrap');
+            const timerBar = document.getElementById('turn-timer-bar');
+            const yieldBadge = document.getElementById('yield-timer-badge');
+
+            if (!game || game.status !== 'PLAYING') {
+                if (timerBox) timerBox.classList.add('hidden');
+                if (timerBarWrap) timerBarWrap.classList.add('hidden');
+                return;
+            }
+
+            const now = Date.now();
+
+            // 1. Bộ đếm phụ 15 giây cho hộp thoại Ở lại / Rút lui Tokyo
+            if (game.phase === 'YIELD_WAIT' && game.yieldDeadline) {
+                const remainYieldMs = game.yieldDeadline - now;
+                const remainYieldSec = Math.max(0, Math.ceil(remainYieldMs / 1000));
+                if (yieldBadge) {
+                    yieldBadge.textContent = `⏱️ Tự động Ở lại sau: ${remainYieldSec}s`;
+                }
+                if (timerBox && timerText && timerBarWrap && timerBar) {
+                    timerBox.classList.remove('hidden', 'timer-danger');
+                    timerBarWrap.classList.remove('hidden');
+                    timerText.textContent = `${remainYieldSec}s (Tokyo)`;
+                    const pctY = Math.max(0, Math.min(100, (remainYieldMs / YIELD_TIME_LIMIT_MS) * 100));
+                    timerBar.style.width = `${pctY}%`;
+                    timerBar.className = 'h-full bg-gradient-to-r from-amber-400 to-rose-500 transition-all duration-200';
+                }
+
+                // Hết 15s -> tự động chọn Ở lại (người bị đánh tự gửi, hoặc Host gửi thay sau 1.5s)
+                if (!isAutoHandlingYield && game.pendingYieldQueue && game.pendingYieldQueue.length > 0) {
+                    const target = getPlayer(game.pendingYieldQueue[0]);
+                    const isMyYield = target && !target.isBot && target.uid === getMyUid();
+                    const hostTakeover = mode === 'ONLINE' && isHost() && remainYieldMs <= -1500;
+                    if ((isMyYield && remainYieldMs <= 0) || hostTakeover) {
+                        isAutoHandlingYield = true;
+                        addLog(`⏱️ Hết 15s chọn Tokyo! ${target ? target.name : ''} tự động Ở lại.`, 'text-amber-300 italic');
+                        resolveYieldDecision(false);
+                    }
+                }
+                return;
+            }
+
+            // 2. Bộ đếm chính 40 giây cho lượt người chơi thật
+            const current = game.players[game.currentPlayerIdx];
+            if (!current || current.isBot || !game.turnDeadline) {
+                if (timerBox) {
+                    timerBox.classList.remove('hidden', 'timer-danger');
+                    timerBox.className = 'flex items-center gap-1.5 bg-slate-800 text-purple-300 text-xs sm:text-sm font-black px-3 py-1 rounded-lg comic-box-sm shrink-0';
+                }
+                if (timerText) timerText.textContent = '🤖 Bot đang đi...';
+                if (timerBarWrap) timerBarWrap.classList.add('hidden');
+                return;
+            }
+
+            const remainMs = game.turnDeadline - now;
+            const remainSec = Math.max(0, Math.ceil(remainMs / 1000));
+            const pct = Math.max(0, Math.min(100, (remainMs / TURN_TIME_LIMIT_MS) * 100));
+
+            if (timerBox && timerText && timerBarWrap && timerBar) {
+                timerBox.classList.remove('hidden');
+                timerBarWrap.classList.remove('hidden');
+                timerText.textContent = `${remainSec}s`;
+                timerBar.style.width = `${pct}%`;
+
+                if (remainSec <= 10) {
+                    timerBox.className = 'flex items-center gap-1.5 text-sm sm:text-base font-black px-3 py-1 rounded-lg comic-box-sm shrink-0 timer-danger';
+                    timerBar.className = 'h-full bg-gradient-to-r from-red-600 to-rose-400 transition-all duration-200';
+                    if (remainSec > 0 && remainSec !== lastTickSecond) {
+                        lastTickSecond = remainSec;
+                        playSound('tick');
+                    }
+                } else if (remainSec <= 20) {
+                    timerBox.className = 'flex items-center gap-1.5 bg-amber-400 text-slate-950 text-sm sm:text-base font-black px-3 py-1 rounded-lg comic-box-sm shrink-0';
+                    timerBar.className = 'h-full bg-gradient-to-r from-yellow-400 to-amber-500 transition-all duration-200';
+                } else {
+                    timerBox.className = 'flex items-center gap-1.5 bg-slate-800 text-emerald-300 text-sm sm:text-base font-black px-3 py-1 rounded-lg comic-box-sm shrink-0';
+                    timerBar.className = 'h-full bg-gradient-to-r from-emerald-400 to-cyan-400 transition-all duration-200';
+                }
+            }
+
+            // Hết 40 giây -> Tự động thực thi (Người đang tới lượt chạy ngay khi <=0ms; Host chạy thay sau 1.5s nếu AFK)
+            const isMyTurn = canIControlCurrentTurn();
+            const hostTakeover = mode === 'ONLINE' && isHost() && remainMs <= -1500;
+            if (!isAutoHandlingTimeout && ((isMyTurn && remainMs <= 0) || hostTakeover)) {
+                isAutoHandlingTimeout = true;
+                handleTurnTimeout();
+            }
+        }
+
+        async function handleTurnTimeout() {
+            if (!game || game.status !== 'PLAYING') return;
+            const player = game.players[game.currentPlayerIdx];
+            if (!player || player.isBot) return;
+
+            if (game.phase === 'ROLL') {
+                game.autoEndAfterResolve = true;
+                if (!game.hasRolledOnce) {
+                    addLog(`⏱️ Hết 40s! Tự động tung xúc xắc và kết thúc lượt cho ${player.name}.`, 'text-rose-400 font-bold');
+                    game.hasRolledOnce = true;
+                    game.rollsLeft = 0;
+                    playSound('roll');
+                    game.dice.forEach(d => {
+                        d.face = DICE_FACES[Math.floor(Math.random() * DICE_FACES.length)];
+                    });
+                    renderDice(true);
+                    await resolveDicePhase();
+                } else {
+                    addLog(`⏱️ Hết 40s! Tự động chốt kết quả xúc xắc và kết thúc lượt cho ${player.name}.`, 'text-rose-400 font-bold');
+                    game.rollsLeft = 0;
+                    await resolveDicePhase();
+                }
+            } else if (game.phase === 'BUY') {
+                addLog(`⏱️ Hết 40s! Tự động kết thúc lượt của ${player.name}.`, 'text-rose-400 font-bold');
+                await endTurnAction();
+            }
+        }
+
+        /* =========================================
+           14. ĐIỀU HƯỚNG MÀN HÌNH & MODAL
+           ========================================= */
+        function showScreen(id) {
+            ['screen-home', 'screen-lobby', 'screen-game'].forEach(s => {
+                const el = document.getElementById(s);
+                if (el) el.classList.toggle('screen-hidden', s !== id);
+            });
+            window.scrollTo(0, 0);
+        }
+
+        async function commitState() {
+            if (mode === 'ONLINE') {
+                await syncGameToFirestore();
+            } else {
+                // Offline: xử lý hiệu ứng bị đánh ngay
+                if (game.lastHitEvent && game.lastHitEvent.id !== lastProcessedHitId) {
+                    lastProcessedHitId = game.lastHitEvent.id;
+                    const me = getMyPlayer();
+                    (game.lastHitEvent.targets || []).forEach(t => {
+                        setTimeout(() => triggerCardHitFlash(t.playerId), 40);
+                        if (me && t.playerId === me.id && t.amount > 0) {
+                            triggerDamageFeedback(t.amount);
+                        }
+                    });
+                }
+                renderAll();
+                if (game.status === 'GAME_OVER') {
+                    showVictoryModalFromState();
+                    return;
+                }
+                if (game.phase === 'YIELD_WAIT') {
+                    processOfflineYield();
+                } else {
+                    const current = game.players[game.currentPlayerIdx];
+                    if (current && current.isBot) {
+                        clearTimeout(botTimer);
+                        if (game.phase === 'ROLL') botTimer = setTimeout(() => runHardBotRollStep(), 700);
+                        else if (game.phase === 'BUY') botTimer = setTimeout(() => runHardBotBuyStep(), 700);
+                    }
+                }
+            }
+        }
+
+        /* =========================================
+           8. LUẬT CHƠI: TUNG XÚC XẮC, XỬ LÝ, TOKYO, MUA THẺ
+           ========================================= */
+        function beginTurnForCurrentPlayer() {
+            if (checkWinCondition()) return;
+            const player = game.players[game.currentPlayerIdx];
+            if (!player.alive) {
+                advanceTurnIndex();
+                beginTurnForCurrentPlayer();
+                return;
+            }
+
+            game.phase = 'ROLL';
+            game.hasRolledOnce = false;
+            game.autoEndAfterResolve = false;
+            game.yieldDeadline = null;
+            game.turnDeadline = player.isBot ? null : Date.now() + TURN_TIME_LIMIT_MS;
+            isAutoHandlingTimeout = false;
+            lastTickSecond = -1;
+
+            const diceCount = 6 + countKeepCard(player, 'extra_head');
+            game.rollsLeft = 3 + countKeepCard(player, 'giant_brain');
+            game.dice = Array.from({ length: diceCount }, () => ({ face: 'claw', locked: false }));
+
+            addLog(`--- Lượt của ${player.emoji} ${player.name} (${player.playerName}) ---`, 'text-yellow-300 font-extrabold border-t border-slate-700 pt-1 mt-1');
+
+            if (isInTokyo(player.id)) {
+                let bonus = 2 + (hasKeepCard(player, 'urbavore') ? 1 : 0);
+                player.vp += bonus;
+                playSound('tokyo');
+                addLog(`🗼 ${player.name} đầu lượt trong Tokyo: +${bonus}⭐!`, 'text-yellow-400 font-bold');
+                checkWinCondition();
+            }
+        }
+
+        async function rollDiceAction() {
+            if (game.phase !== 'ROLL' || game.rollsLeft <= 0) return;
+            game.hasRolledOnce = true;
+            game.rollsLeft--;
+            playSound('roll');
+
+            game.dice.forEach(d => {
+                if (!d.locked) {
+                    d.face = DICE_FACES[Math.floor(Math.random() * DICE_FACES.length)];
+                }
+            });
+
+            renderDice(true);
+            await commitState();
+
+            // Nếu là người chơi thật và đã hết lượt tung -> tự động xác nhận sau 550ms
+            const current = game.players[game.currentPlayerIdx];
+            if (!current.isBot && game.rollsLeft === 0 && game.phase === 'ROLL') {
+                setTimeout(async () => {
+                    if (game && game.phase === 'ROLL' && game.rollsLeft === 0 && canIControlCurrentTurn()) {
+                        await resolveDicePhase();
+                    }
+                }, 550);
+            }
+        }
+
+        window.humanRollDice = async function () {
+            if (!canIControlCurrentTurn() || game.phase !== 'ROLL') return;
+            await rollDiceAction();
+        };
+
+        window.toggleDieLock = async function (idx) {
+            if (!canIControlCurrentTurn() || game.phase !== 'ROLL' || !game.hasRolledOnce || game.rollsLeft <= 0) return;
+            game.dice[idx].locked = !game.dice[idx].locked;
+            playSound('lock');
+            await commitState();
+        };
+
+        window.humanResolveDice = async function () {
+            if (!canIControlCurrentTurn() || game.phase !== 'ROLL' || !game.hasRolledOnce) return;
+            await resolveDicePhase();
+        };
+
+        async function resolveDicePhase() {
+            const player = game.players[game.currentPlayerIdx];
+            const counts = { '1': 0, '2': 0, '3': 0, energy: 0, heart: 0, claw: 0 };
+            game.dice.forEach(d => counts[d.face]++);
+
+            addLog(`🎲 ${player.name} tung: ${game.dice.map(d => getDiceIcon(d.face)).join(' ')}`, 'text-slate-300');
+
+            // 1. Điểm Sao (VP)
+            let vpGained = 0;
+            ['1', '2', '3'].forEach(num => {
+                if (counts[num] >= 3) vpGained += parseInt(num) + (counts[num] - 3);
+            });
+            if (counts.claw >= 1 && hasKeepCard(player, 'alpha_monster')) {
+                vpGained += 1;
+                addLog(`👑 Quái Vật Đầu Đàn: +1⭐`, 'text-amber-300');
+            }
+            if (vpGained > 0) {
+                player.vp += vpGained;
+                addLog(`⭐ ${player.name} nhận +${vpGained} Sao (Tổng: ${player.vp}⭐).`, 'text-yellow-400 font-semibold');
+            }
+
+            // 2. Năng lượng
+            if (counts.energy > 0) {
+                player.energy += counts.energy;
+                addLog(`⚡ ${player.name} nhận +${counts.energy}⚡.`, 'text-emerald-400');
+            }
+
+            // 3. Hồi máu
+            if (counts.heart > 0) {
+                if (isInTokyo(player.id)) {
+                    addLog(`🚫 ${player.name} ở trong Tokyo không hồi máu bằng ❤️!`, 'text-slate-400 italic');
+                } else {
+                    const healAmt = counts.heart + (hasKeepCard(player, 'regeneration') ? 1 : 0);
+                    const actual = Math.min(player.maxHp - player.hp, healAmt);
+                    player.hp += actual;
+                    if (actual > 0) addLog(`❤️ ${player.name} hồi +${actual}❤️ (${player.hp}/${player.maxHp}❤️).`, 'text-pink-400');
+                }
+            }
+
+            if (checkWinCondition()) { await commitState(); return; }
+
+            // 4. Tấn công
+            let totalDamage = counts.claw;
+            if (hasKeepCard(player, 'acid_attack')) totalDamage += 1;
+            if (counts.claw >= 1 && hasKeepCard(player, 'spiked_tail')) totalDamage += 1;
+            if (counts.claw >= 1 && isInTokyo(player.id) && hasKeepCard(player, 'urbavore')) totalDamage += 1;
+
+            if (totalDamage > 0) {
+                const attackerInTokyo = isInTokyo(player.id);
+                const targets = attackerInTokyo
+                    ? getAlivePlayers().filter(p => !isInTokyo(p.id))
+                    : getAlivePlayers().filter(p => isInTokyo(p.id));
+
+                if (!attackerInTokyo && targets.length === 0) {
+                    enterTokyo(player);
+                } else {
+                    game.pendingYieldQueue = [];
+                    game.pendingAttackerId = player.id;
+                    const hitTargets = [];
+
+                    targets.forEach(target => {
+                        const dealt = applyDamage(target, totalDamage, player.name);
+                        if (dealt > 0) {
+                            hitTargets.push({ playerId: target.id, amount: dealt });
+                            if (target.alive && !attackerInTokyo && isInTokyo(target.id)) {
+                                game.pendingYieldQueue.push(target.id);
+                            }
+                        }
+                    });
+
+                    if (hitTargets.length > 0) {
+                        game.lastHitEvent = { id: `hit-${Date.now()}-${Math.random()}`, targets: hitTargets };
+                    }
+
+                    if (!attackerInTokyo && player.alive) {
+                        if (game.tokyoCity === null || (game.bayOpen && game.tokyoBay === null)) {
+                            enterTokyo(player);
+                        }
+                    }
+
+                    if (checkWinCondition()) { await commitState(); return; }
+
+                    if (game.pendingYieldQueue.length > 0) {
+                        game.phase = 'YIELD_WAIT';
+                        game.yieldDeadline = Date.now() + YIELD_TIME_LIMIT_MS;
+                        isAutoHandlingYield = false;
+                        await commitState();
+                        return;
+                    }
+                }
+            }
+
+            if (game.autoEndAfterResolve) {
+                game.autoEndAfterResolve = false;
+                await endTurnAction();
+                return;
+            }
+
+            game.phase = 'BUY';
+            await commitState();
+        }
+
+        function applyDamage(target, amount, sourceName) {
+            if (amount === 1 && hasKeepCard(target, 'armor_plating')) {
+                addLog(`🛡️ ${target.name} kích hoạt Giáp Sắt, chặn 1 sát thương!`, 'text-cyan-300');
+                return 0;
+            }
+            target.hp = Math.max(0, target.hp - amount);
+            addLog(`💥 ${target.name} mất ${amount}❤️ từ ${sourceName} (Còn ${target.hp}❤️).`, 'text-rose-400 font-semibold');
+            if (target.hp <= 0) eliminatePlayer(target);
+            return amount;
+        }
+
+        function eliminatePlayer(player) {
+            player.alive = false;
+            player.hp = 0;
+            if (game.tokyoCity === player.id) game.tokyoCity = null;
+            if (game.tokyoBay === player.id) game.tokyoBay = null;
+            addLog(`💀 ${player.emoji} ${player.name} đã bị hạ gục!`, 'text-rose-500 font-black');
+
+            const aliveCount = getAlivePlayers().length;
+            if (game.bayOpen && aliveCount <= 4) {
+                game.bayOpen = false;
+                if (game.tokyoBay !== null) {
+                    const bayOcc = getPlayer(game.tokyoBay);
+                    game.tokyoBay = null;
+                    addLog(`🌊 Vịnh Tokyo đóng cửa (còn ${aliveCount} sống). ${bayOcc.name} rời Vịnh.`, 'text-cyan-400');
+                }
+            }
+        }
+
+        function enterTokyo(player) {
+            if (isInTokyo(player.id)) return;
+            if (game.tokyoCity === null) {
+                game.tokyoCity = player.id;
+                player.vp += 1;
+                playSound('tokyo');
+                addLog(`🗼 ${player.name} tiến vào Thành phố Tokyo (+1⭐)!`, 'text-yellow-300 font-bold');
+            } else if (game.bayOpen && game.tokyoBay === null) {
+                game.tokyoBay = player.id;
+                player.vp += 1;
+                playSound('tokyo');
+                addLog(`🌊 ${player.name} tiến vào Vịnh Tokyo (+1⭐)!`, 'text-cyan-300 font-bold');
+            }
+        }
+
+        function showYieldModalFor(target) {
+            const zone = game.tokyoCity === target.id ? 'Thành phố Tokyo' : 'Vịnh Tokyo';
+            document.getElementById('yield-modal-text').innerHTML =
+                `<strong>${target.emoji} ${target.name}</strong> (còn <span class="text-rose-400 font-bold">${target.hp}❤️</span>) đang ở trong <strong>${zone}</strong> và vừa bị đánh.<br>Bạn muốn ở lại hay rút lui?`;
+            document.getElementById('yield-modal').classList.remove('hidden');
+        }
+
+        function processOfflineYield() {
+            if (!game.pendingYieldQueue || game.pendingYieldQueue.length === 0) {
+                game.phase = 'BUY';
+                commitState();
+                return;
+            }
+            const target = getPlayer(game.pendingYieldQueue[0]);
+            if (!target || !target.alive || !isInTokyo(target.id)) {
+                game.pendingYieldQueue.shift();
+                processOfflineYield();
+                return;
+            }
+            if (target.isBot) {
+                clearTimeout(botTimer);
+                botTimer = setTimeout(() => botDecideYield(target), 650);
+            } else {
+                showYieldModalFor(target);
+            }
+        }
+
+        window.resolveYieldDecision = async function (yields) {
+            document.getElementById('yield-modal').classList.add('hidden');
+            if (!game.pendingYieldQueue || game.pendingYieldQueue.length === 0) return;
+
+            const targetId = game.pendingYieldQueue.shift();
+            const target = getPlayer(targetId);
+            const attacker = getPlayer(game.pendingAttackerId);
+
+            if (yields && target) {
+                if (game.tokyoCity === target.id) game.tokyoCity = null;
+                else if (game.tokyoBay === target.id) game.tokyoBay = null;
+
+                if (hasKeepCard(target, 'jets') && target.hp < target.maxHp) {
+                    target.hp += 1;
+                    addLog(`🚀 Động Cơ Phản Lực: ${target.name} rút lui và hồi +1❤️!`, 'text-cyan-300');
+                } else {
+                    addLog(`🏃 ${target.name} rút lui khỏi Tokyo!`, 'text-cyan-300 font-semibold');
+                }
+
+                if (attacker && attacker.alive && !isInTokyo(attacker.id)) {
+                    enterTokyo(attacker);
+                    if (checkWinCondition()) { await commitState(); return; }
+                }
+            } else if (target) {
+                addLog(`🛡️ ${target.name} bám trụ ở lại Tokyo!`, 'text-yellow-300');
+            }
+
+            if (game.pendingYieldQueue.length === 0) {
+                game.yieldDeadline = null;
+                isAutoHandlingYield = false;
+                if (game.autoEndAfterResolve) {
+                    game.autoEndAfterResolve = false;
+                    await endTurnAction();
+                    return;
+                }
+                game.phase = 'BUY';
+            } else {
+                game.yieldDeadline = Date.now() + YIELD_TIME_LIMIT_MS;
+                isAutoHandlingYield = false;
+            }
+            await commitState();
+        };
+
+        /* =========================================
+           9. CỬA HÀNG THẺ SỨC MẠNH & KẾT THÚC LƯỢT
+           ========================================= */
+        function getCardEffectiveCost(player, card) {
+            if (!player || !card) return 99;
+            const discount = hasKeepCard(player, 'alien_metabolism') ? 1 : 0;
+            return Math.max(1, card.cost - discount);
+        }
+
+        function drawCardToShop(slotIdx) {
+            if (game.deck.length === 0 && game.discardPile.length > 0) {
+                game.deck = shuffle(game.discardPile);
+                game.discardPile = [];
+                addLog('🃏 Đã xáo trộn lại bộ bài Thẻ Sức Mạnh!', 'text-slate-400 italic');
+            }
+            game.shop[slotIdx] = game.deck.length > 0 ? game.deck.pop() : null;
+        }
+
+        window.buyCard = async function (slotIdx) {
+            if (!game || game.status !== 'PLAYING' || game.phase !== 'BUY') return;
+            const player = game.players[game.currentPlayerIdx];
+            if (!player) return;
+            if (!player.isBot && !canIControlCurrentTurn()) return;
+
+            const card = game.shop[slotIdx];
+            if (!card) return;
+            const cost = getCardEffectiveCost(player, card);
+            if (player.energy < cost) return;
+
+            player.energy -= cost;
+            playSound('buy');
+            addLog(`🛒 ${player.name} mua thẻ [${card.name}] (${cost}⚡).`, 'text-amber-300 font-bold');
+
+            if (card.type === 'keep') {
+                player.keepCards.push(card);
+                if (card.id === 'even_bigger') {
+                    player.maxHp += 2;
+                    player.hp = Math.min(player.maxHp, player.hp + 2);
+                    addLog(`💪 To Lớn Hơn: ${player.name} tăng máu tối đa lên ${player.maxHp}❤️ và hồi +2❤️!`, 'text-emerald-300');
+                }
+            } else {
+                applyDiscardCardEffect(player, card);
+                game.discardPile.push(card);
+            }
+
+            drawCardToShop(slotIdx);
+
+            if (checkWinCondition()) {
+                await commitState();
+                return;
+            }
+            await commitState();
+        };
+
+        function applyDiscardCardEffect(player, card) {
+            const hitTargets = [];
+            switch (card.id) {
+                case 'energize':
+                    player.energy += 9;
+                    addLog(`⚡ Tăng Tốc: ${player.name} nhận +9⚡!`, 'text-emerald-400');
+                    break;
+                case 'heal': {
+                    const actual = Math.min(player.maxHp - player.hp, 2);
+                    player.hp += actual;
+                    addLog(`❤️ Hồi Phục: ${player.name} hồi +${actual}❤️.`, 'text-pink-400');
+                    break;
+                }
+                case 'apartment':
+                    player.vp += 3;
+                    addLog(`⭐ Chung Cư: ${player.name} nhận +3⭐!`, 'text-yellow-400');
+                    break;
+                case 'commuter_train':
+                    player.vp += 2;
+                    addLog(`⭐ Tàu Điện: ${player.name} nhận +2⭐!`, 'text-yellow-400');
+                    break;
+                case 'skyscraper':
+                    player.vp += 4;
+                    addLog(`⭐ Tòa Nhà Chọc Trời: ${player.name} nhận +4⭐!`, 'text-yellow-400');
+                    break;
+                case 'nuclear_plant': {
+                    player.vp += 2;
+                    const actual = Math.min(player.maxHp - player.hp, 3);
+                    player.hp += actual;
+                    addLog(`☢️ Nhà Máy Hạt Nhân: ${player.name} nhận +2⭐ và hồi +${actual}❤️!`, 'text-yellow-300');
+                    break;
+                }
+                case 'high_bombing':
+                    getAlivePlayers().forEach(t => {
+                        const dealt = applyDamage(t, 3, 'Đánh Bom Tầm Cao');
+                        if (dealt > 0) hitTargets.push({ playerId: t.id, amount: dealt });
+                    });
+                    break;
+                case 'corner_store':
+                    player.vp += 1;
+                    addLog(`⭐ Cửa Hàng Góc Phố: ${player.name} nhận +1⭐!`, 'text-yellow-400');
+                    break;
+                case 'gas_refinery':
+                    player.vp += 2;
+                    addLog(`🔥 Nhà Máy Lọc Dầu: ${player.name} nhận +2⭐ và đốt cháy mọi đối thủ!`, 'text-rose-400');
+                    getAlivePlayers().filter(t => t.id !== player.id).forEach(t => {
+                        const dealt = applyDamage(t, 3, 'Nhà Máy Lọc Dầu');
+                        if (dealt > 0) hitTargets.push({ playerId: t.id, amount: dealt });
+                    });
+                    break;
+                case 'vast_storm':
+                    player.vp += 2;
+                    getAlivePlayers().filter(t => t.id !== player.id).forEach(t => {
+                        const lost = Math.floor(t.energy / 2);
+                        t.energy -= lost;
+                    });
+                    addLog(`🌪️ Cơn Bão Lớn: ${player.name} +2⭐, mọi đối thủ mất nửa số ⚡!`, 'text-cyan-300');
+                    break;
+                case 'jet_fighters': {
+                    player.vp += 5;
+                    addLog(`✈️ Máy Bay Phản Lực: ${player.name} nhận +5⭐ nhưng tự nhận 4 sát thương!`, 'text-amber-300');
+                    const dealt = applyDamage(player, 4, 'Máy Bay Phản Lực');
+                    if (dealt > 0) hitTargets.push({ playerId: player.id, amount: dealt });
+                    break;
+                }
+            }
+            if (hitTargets.length > 0) {
+                game.lastHitEvent = { id: `hit-${Date.now()}-${Math.random()}`, targets: hitTargets };
+            }
+        }
+
+        async function sweepShopAction() {
+            const player = game.players[game.currentPlayerIdx];
+            if (game.phase !== 'BUY' || player.energy < 2) return;
+            player.energy -= 2;
+            for (let i = 0; i < 3; i++) {
+                if (game.shop[i]) game.discardPile.push(game.shop[i]);
+                drawCardToShop(i);
+            }
+            playSound('lock');
+            addLog(`🔄 ${player.name} tốn 2⚡ đổi mới 3 thẻ Sức Mạnh.`, 'text-purple-300');
+            await commitState();
+        }
+
+        window.humanSweepShop = async function () {
+            if (!canIControlCurrentTurn()) return;
+            await sweepShopAction();
+        };
+
+        window.humanEndTurn = async function () {
+            if (!canIControlCurrentTurn() || game.phase !== 'BUY') return;
+            await endTurnAction();
+        };
+
+        async function endTurnAction() {
+            const player = game.players[game.currentPlayerIdx];
+            if (player.alive) {
+                if (player.energy === 0 && hasKeepCard(player, 'solar_powered')) {
+                    player.energy += 1;
+                    addLog(`☀️ Năng Lượng Mặt Trời: ${player.name} +1⚡.`, 'text-emerald-300');
+                }
+                if (hasKeepCard(player, 'energy_hoarder') && player.energy >= 6) {
+                    const b = Math.floor(player.energy / 6);
+                    player.vp += b;
+                    addLog(`🔋 Tích Trữ Năng Lượng: ${player.name} +${b}⭐.`, 'text-yellow-400');
+                }
+            }
+
+            if (checkWinCondition()) { await commitState(); return; }
+
+            advanceTurnIndex();
+            beginTurnForCurrentPlayer();
+            await commitState();
+        }
+
+        function advanceTurnIndex() {
+            let tries = 0;
+            do {
+                game.currentPlayerIdx = (game.currentPlayerIdx + 1) % game.players.length;
+                if (game.currentPlayerIdx === 0) game.turnNumber++;
+                tries++;
+            } while (!game.players[game.currentPlayerIdx].alive && tries <= game.players.length);
+        }
+
+        function checkWinCondition() {
+            if (game.status === 'GAME_OVER') return true;
+            const vpWinner = game.players.find(p => p.alive && p.vp >= 20);
+            if (vpWinner) {
+                game.status = 'GAME_OVER';
+                game.phase = 'GAME_OVER';
+                game.winnerInfo = { id: vpWinner.id, reason: `Đạt đủ ${vpWinner.vp} Sao ⭐ và thống trị Tokyo!` };
+                return true;
+            }
+            const alive = getAlivePlayers();
+            if (alive.length === 1) {
+                game.status = 'GAME_OVER';
+                game.phase = 'GAME_OVER';
+                game.winnerInfo = { id: alive[0].id, reason: `Là Quái vật cuối cùng còn sống sót!` };
+                return true;
+            }
+            if (alive.length === 0) {
+                const top = [...game.players].sort((a, b) => b.vp - a.vp)[0];
+                game.status = 'GAME_OVER';
+                game.phase = 'GAME_OVER';
+                game.winnerInfo = { id: top.id, reason: `Tất cả gục ngã! Thắng theo điểm Sao cao nhất (${top.vp}⭐).` };
+                return true;
+            }
+            return false;
+        }
+
+        /* =========================================
+           10. BOT AI LUÔN Ở CHẾ ĐỘ KHÓ (HARD AI)
+           ========================================= */
+        async function runHardBotRollStep() {
+            if (!game || game.status !== 'PLAYING' || game.phase !== 'ROLL') return;
+            const bot = game.players[game.currentPlayerIdx];
+            if (!bot || !bot.isBot) return;
+
+            if (game.hasRolledOnce && game.rollsLeft > 0) {
+                // Chọn giữ xúc xắc chiến thuật cao
+                hardBotDecideLocks(bot);
+                if (game.dice.every(d => d.locked)) {
+                    await resolveDicePhase();
+                    return;
+                }
+            }
+
+            if (game.rollsLeft > 0) {
+                await rollDiceAction();
+            } else {
+                await resolveDicePhase();
+            }
+        }
+
+        function hardBotDecideLocks(bot) {
+            const inTokyo = isInTokyo(bot.id);
+            const needHeal = !inTokyo && bot.hp <= 4;
+            const dangerousOpponent = getAlivePlayers().some(p => p.id !== bot.id && p.vp >= 16);
+            const counts = { '1': 0, '2': 0, '3': 0 };
+            game.dice.forEach(d => { if (counts[d.face] !== undefined) counts[d.face]++; });
+
+            // Kiểm tra có thể thắng ngay bằng bộ số không
+            const canWinWith3 = bot.vp + 3 >= 20 && counts['3'] >= 2;
+            const canWinWith2 = bot.vp + 2 >= 20 && counts['2'] >= 2;
+
+            game.dice.forEach(d => {
+                if (canWinWith3 && d.face === '3') d.locked = true;
+                else if (canWinWith2 && d.face === '2') d.locked = true;
+                else if (needHeal && d.face === 'heart') d.locked = true;
+                else if (dangerousOpponent && d.face === 'claw') d.locked = true;
+                else if (d.face === '3' && counts['3'] >= 2) d.locked = true;
+                else if (d.face === '2' && counts['2'] >= 3) d.locked = true;
+                else if (d.face === 'claw' && (bot.hp >= 6 || inTokyo)) d.locked = true;
+                else if (d.face === 'energy' && bot.energy < 7) d.locked = true;
+                else d.locked = false;
+            });
+        }
+
+        async function botDecideYield(bot) {
+            const aliveCount = getAlivePlayers().length;
+            // Nếu sắp thắng ở lượt tới (vp >= 18) và còn >= 3 máu -> liều ở lại!
+            if (bot.vp >= 18 && bot.hp >= 3) {
+                await resolveYieldDecision(false);
+                return;
+            }
+            const shouldYield = (bot.hp <= 4) || (bot.hp <= 5 && aliveCount >= 4);
+            await resolveYieldDecision(shouldYield);
+        }
+
+        async function runHardBotBuyStep() {
+            if (!game || game.status !== 'PLAYING' || game.phase !== 'BUY') return;
+            const bot = game.players[game.currentPlayerIdx];
+            if (!bot || !bot.isBot) return;
+
+            let bestSlot = -1;
+            let bestScore = 0;
+
+            game.shop.forEach((card, idx) => {
+                if (!card) return;
+                const cost = getCardEffectiveCost(bot, card);
+                if (bot.energy < cost) return;
+
+                let score = 0;
+                const vpCards = { skyscraper: 4, apartment: 3, commuter_train: 2, corner_store: 1, nuclear_plant: 2, gas_refinery: 2, vast_storm: 2, jet_fighters: 5 };
+                if (vpCards[card.id] && bot.vp + vpCards[card.id] >= 20) {
+                    if (card.id === 'jet_fighters' && bot.hp <= 4) score = -50;
+                    else score = 100; // Mua để thắng ngay!
+                } else if (card.type === 'keep') {
+                    const highTier = ['extra_head', 'giant_brain', 'acid_attack', 'armor_plating', 'spiked_tail', 'urbavore', 'jets'];
+                    score = highTier.includes(card.id) ? 18 : 11;
+                } else {
+                    score = 7;
+                    if (card.id === 'heal' && bot.hp <= 5) score = 20;
+                    if (card.id === 'nuclear_plant' && bot.hp <= 6) score = 19;
+                    if (card.id === 'high_bombing' && bot.hp <= 4) score = -50;
+                    if (card.id === 'jet_fighters' && bot.hp <= 5) score = -50;
+                }
+
+                if (score > bestScore) {
+                    bestScore = score;
+                    bestSlot = idx;
+                }
+            });
+
+            if (bestSlot !== -1) {
+                await buyCard(bestSlot);
+            } else if (bot.energy >= 7 && game.deck.length >= 3) {
+                // Bot Khó biết chi 2 năng lượng làm mới cửa hàng nếu dư năng lượng mà không có thẻ ngon
+                await sweepShopAction();
+            } else {
+                await endTurnAction();
+            }
+        }
+
+        /* =========================================
+           11. CHAT NHANH ONLINE
+           ========================================= */
+        window.sendQuickChat = async function (text) {
+            if (mode !== 'ONLINE' || !game) return;
+            const me = getMyPlayer();
+            const sender = me ? `${me.emoji} ${me.playerName}` : 'Người chơi';
+            addLog(`💬 ${sender}: ${text}`, 'text-cyan-300 font-bold');
+            await syncGameToFirestore();
+        };
+
+        window.sendCustomChat = async function () {
+            const input = document.getElementById('chat-input');
+            const text = input.value.trim();
+            if (!text) return;
+            input.value = '';
+            await sendQuickChat(text);
+        };
+
+        let logExpanded = false;
+        window.toggleLogHeight = function () {
+            logExpanded = !logExpanded;
+            const logEl = document.getElementById('game-log');
+            const btn = document.getElementById('btn-toggle-log');
+            if (!logEl || !btn) return;
+            if (logExpanded) {
+                logEl.className = 'h-[240px] sm:h-[280px] overflow-y-auto custom-scroll space-y-1 pr-1 text-xs sm:text-sm transition-all';
+                btn.textContent = '⤡ Thu gọn';
+            } else {
+                logEl.className = 'h-[96px] sm:h-[115px] overflow-y-auto custom-scroll space-y-1 pr-1 text-xs sm:text-sm transition-all';
+                btn.textContent = '⤢ Mở rộng';
+            }
+        };
+
+        /* =========================================
+           12. RENDER GIAO DIỆN
+           ========================================= */
+        function getDiceIcon(face) {
+            return face === 'energy' ? '⚡' : face === 'heart' ? '❤️' : face === 'claw' ? '🐾' : face;
+        }
+
+        function renderAll() {
+            if (!game || !game.players || game.players.length === 0) return;
+            const current = game.players[game.currentPlayerIdx];
+
+            document.getElementById('turn-badge').textContent = `Vòng ${game.turnNumber}`;
+            const roomBadge = document.getElementById('header-room-badge');
+            const chatSec = document.getElementById('online-chat-section');
+            if (mode === 'ONLINE' && roomCode) {
+                roomBadge.classList.remove('hidden');
+                document.getElementById('header-room-code').textContent = roomCode;
+                chatSec.classList.remove('hidden');
+            } else {
+                roomBadge.classList.add('hidden');
+                chatSec.classList.add('hidden');
+            }
+
+            document.getElementById('active-player-avatar').textContent = current.emoji;
+            document.getElementById('active-player-name').textContent = `${current.name} (${current.playerName})`;
+
+            const phaseMap = {
+                'ROLL': 'Giai đoạn 1: Tung xúc xắc',
+                'YIELD_WAIT': 'Chờ quyết định Tokyo...',
+                'BUY': 'Giai đoạn 3: Mua Thẻ Sức Mạnh',
+                'GAME_OVER': 'Trận đấu kết thúc!'
+            };
+            document.getElementById('phase-indicator').textContent = phaseMap[game.phase] || '';
+
+            renderTokyoZones();
+            renderDice(false);
+            updateActionButtons();
+            renderPlayersGrid();
+            renderShop();
+            renderLog();
+        }
+
+        function renderTokyoZones() {
+            const cityEl = document.getElementById('tokyo-city-occupant');
+            const bayEl = document.getElementById('tokyo-bay-occupant');
+            const bayStatus = document.getElementById('tokyo-bay-status');
+            const bayZone = document.getElementById('tokyo-bay-zone');
+
+            cityEl.innerHTML = game.tokyoCity !== null
+                ? renderTokyoOccupantCard(getPlayer(game.tokyoCity))
+                : `<span class="text-slate-400 text-xs sm:text-sm font-semibold italic">Đang trống (Tung 🐾 để chiếm!)</span>`;
+
+            if (game.bayOpen) {
+                bayZone.classList.remove('opacity-50');
+                bayStatus.textContent = 'ĐANG MỞ (5-7 sống)';
+                bayStatus.className = 'text-[10px] bg-cyan-400 text-black font-extrabold px-1.5 py-0.5 rounded';
+                bayEl.innerHTML = game.tokyoBay !== null
+                    ? renderTokyoOccupantCard(getPlayer(game.tokyoBay))
+                    : `<span class="text-cyan-200/70 text-xs sm:text-sm font-semibold italic">Đang trống</span>`;
+            } else {
+                bayZone.classList.add('opacity-50');
+                bayStatus.textContent = 'ĐÓNG (≤4 sống)';
+                bayStatus.className = 'text-[10px] bg-slate-700 text-slate-300 font-extrabold px-1.5 py-0.5 rounded';
+                bayEl.innerHTML = `<span class="text-slate-500 text-xs font-semibold italic">Chỉ mở khi còn 5 - 7 quái vật sống</span>`;
+            }
+        }
+
+        function renderTokyoOccupantCard(p) {
+            if (!p) return '';
+            return `
+                <div class="w-full bg-gradient-to-r ${p.color} rounded-lg comic-box-sm p-2 flex items-center justify-between text-white">
+                    <div class="flex items-center gap-2">
+                        <span class="text-2xl bg-black/30 w-9 h-9 rounded-md flex items-center justify-center border border-black">${p.emoji}</span>
+                        <div>
+                            <div class="font-black text-sm leading-tight">${p.name}</div>
+                            <div class="text-[11px] font-bold text-white/90">${p.vp}⭐ | ${p.hp}/${p.maxHp}❤️ | ${p.energy}⚡</div>
+                        </div>
+                    </div>
+                    <span class="text-[10px] font-black bg-black/50 px-2 py-0.5 rounded text-yellow-300">TRONG TOKYO</span>
+                </div>
+            `;
+        }
+
+        function renderDice(animate) {
+            const container = document.getElementById('dice-container');
+            document.getElementById('rolls-left-badge').textContent = `Còn ${game.rollsLeft} lần tung`;
+            container.innerHTML = '';
+
+            game.dice.forEach((d, idx) => {
+                const btn = document.createElement('button');
+                const faceColor = d.face === 'claw' ? 'text-rose-600' : d.face === 'heart' ? 'text-pink-600' : d.face === 'energy' ? 'text-emerald-600' : 'text-slate-900';
+                btn.className = `relative rounded-xl flex items-center justify-center font-black text-2xl sm:text-3xl comic-btn select-none
+                    ${d.locked ? 'bg-yellow-300 ring-4 ring-yellow-400 -translate-y-1' : 'bg-white'}
+                    ${animate && !d.locked ? 'dice-rolling' : ''} ${faceColor}`;
+                btn.style.width = '56px';
+                btn.style.height = '56px';
+                btn.innerHTML = `
+                    <span>${game.hasRolledOnce ? getDiceIcon(d.face) : '?'}</span>
+                    ${d.locked ? '<span class="absolute -top-2 -right-2 bg-black text-yellow-300 text-[9px] font-black px-1.5 py-0.5 rounded-full border border-yellow-400">🔒</span>' : ''}
+                `;
+                btn.onclick = () => toggleDieLock(idx);
+                container.appendChild(btn);
+            });
+        }
+
+        function updateActionButtons() {
+            const myTurn = canIControlCurrentTurn();
+            const player = game.players[game.currentPlayerIdx];
+
+            const btnRoll = document.getElementById('btn-roll');
+            const btnResolve = document.getElementById('btn-resolve');
+            const btnEnd = document.getElementById('btn-end-turn');
+            const btnSweep = document.getElementById('btn-sweep-shop');
+
+            btnRoll.classList.toggle('hidden', game.phase !== 'ROLL');
+            btnResolve.classList.toggle('hidden', game.phase !== 'ROLL' || !game.hasRolledOnce);
+            btnEnd.classList.toggle('hidden', game.phase !== 'BUY');
+
+            btnRoll.disabled = !myTurn || game.rollsLeft <= 0;
+            btnRoll.textContent = game.hasRolledOnce ? `🎲 TUNG LẠI (${game.rollsLeft})` : '🎲 TUNG XÚC XẮC';
+            btnResolve.disabled = !myTurn;
+            btnEnd.disabled = !myTurn;
+            btnSweep.disabled = !myTurn || game.phase !== 'BUY' || player.energy < 2;
+        }
+
+        function renderPlayersGrid() {
+            const grid = document.getElementById('players-grid');
+            grid.innerHTML = '';
+            const myUid = getMyUid();
+
+            game.players.forEach((p, idx) => {
+                const isActive = idx === game.currentPlayerIdx && game.status === 'PLAYING';
+                const inCity = game.tokyoCity === p.id;
+                const inBay = game.tokyoBay === p.id;
+                const isMe = p.uid === myUid;
+
+                const card = document.createElement('div');
+                card.id = `player-card-${p.id}`;
+                card.className = `rounded-xl comic-box-sm p-2.5 flex flex-col justify-between gap-2 transition-all relative
+                    ${!p.alive ? 'bg-slate-900/60 opacity-50 grayscale' : `bg-gradient-to-br ${p.color}`}
+                    ${isActive ? 'active-turn-card' : ''}`;
+
+                const keepHtml = p.keepCards.length > 0
+                    ? `<div class="flex flex-wrap gap-1 pt-1 border-t border-black/25">
+                        ${p.keepCards.map(c => `<button onclick="openCardDetail('${c.id}')" class="bg-black/55 hover:bg-black/80 text-cyan-200 text-[10px] font-bold px-1.5 py-0.5 rounded border border-cyan-400/50 truncate max-w-[120px]">🃏 ${c.name}</button>`).join('')}
+                       </div>` : '';
+
+                card.innerHTML = `
+                    <div class="flex items-center justify-between gap-1">
+                        <div class="flex items-center gap-2 min-w-0">
+                            <div class="w-9 h-9 rounded-lg bg-black/35 border-2 border-black flex items-center justify-center text-xl shrink-0">${p.emoji}</div>
+                            <div class="min-w-0">
+                                <div class="font-black text-sm text-white truncate">${p.name} ${isMe ? '⭐' : ''}</div>
+                                <div class="text-[10px] font-bold text-white/85 truncate">${p.isBot ? '🤖 ' + p.playerName : '👤 ' + p.playerName}</div>
+                            </div>
+                        </div>
+                        ${inCity ? '<span class="bg-yellow-400 text-black text-[10px] font-black px-1.5 py-0.5 rounded border border-black shrink-0">🏙️ TOKYO</span>' : ''}
+                        ${inBay ? '<span class="bg-cyan-300 text-black text-[10px] font-black px-1.5 py-0.5 rounded border border-black shrink-0">🌊 VỊNH</span>' : ''}
+                        ${!p.alive ? '<span class="bg-black text-rose-400 text-[10px] font-black px-1.5 py-0.5 rounded shrink-0">💀 BỊ LOẠI</span>' : ''}
+                    </div>
+                    <div class="grid grid-cols-3 gap-1.5 text-center">
+                        <div class="bg-black/40 rounded-lg py-1 border border-black/40">
+                            <div class="text-[10px] text-rose-200 font-bold">MÁU</div>
+                            <div class="text-sm font-black text-white">${p.hp}/${p.maxHp}❤️</div>
+                        </div>
+                        <div class="bg-black/40 rounded-lg py-1 border border-black/40">
+                            <div class="text-[10px] text-yellow-200 font-bold">SAO</div>
+                            <div class="text-sm font-black text-yellow-300">${p.vp}/20⭐</div>
+                        </div>
+                        <div class="bg-black/40 rounded-lg py-1 border border-black/40">
+                            <div class="text-[10px] text-emerald-200 font-bold">NĂNG LƯỢNG</div>
+                            <div class="text-sm font-black text-emerald-300">${p.energy}⚡</div>
+                        </div>
+                    </div>
+                    ${keepHtml}
+                `;
+                grid.appendChild(card);
+            });
+        }
+
+        function renderShop() {
+            const container = document.getElementById('shop-cards-container');
+            document.getElementById('deck-count').textContent = `Còn ${game.deck.length} thẻ trong bộ bài`;
+            container.innerHTML = '';
+
+            const player = game.players[game.currentPlayerIdx];
+            const canBuy = canIControlCurrentTurn() && game.phase === 'BUY';
+
+            game.shop.forEach((card, idx) => {
+                if (!card) return;
+                const cost = getCardEffectiveCost(player, card);
+                const affordable = canBuy && player.energy >= cost;
+                const isKeep = card.type === 'keep';
+
+                const el = document.createElement('div');
+                el.className = `rounded-xl comic-box-sm p-2.5 flex flex-col justify-between gap-1.5 bg-slate-800 ${isKeep ? 'border-cyan-400' : 'border-amber-400'}`;
+                el.innerHTML = `
+                    <div class="flex items-start justify-between gap-2">
+                        <div>
+                            <span class="inline-block text-[10px] font-black px-1.5 py-0.5 rounded border border-black mb-0.5 ${isKeep ? 'bg-cyan-400 text-black' : 'bg-amber-400 text-black'}">
+                                ${isKeep ? 'DUY TRÌ' : 'DÙNG NGAY'}
+                            </span>
+                            <h4 class="font-extrabold text-sm text-white leading-tight">${card.name}</h4>
+                        </div>
+                        <button onclick="buyCard(${idx})" ${!affordable ? 'disabled' : ''} class="shrink-0 px-3 py-1.5 rounded-lg text-xs font-black comic-btn ${affordable ? 'bg-emerald-400 text-slate-950' : 'bg-slate-700 text-slate-400'}">
+                            Mua ${cost}⚡
+                        </button>
+                    </div>
+                    <p class="text-xs text-slate-300 leading-snug">${card.desc}</p>
+                `;
+                container.appendChild(el);
+            });
+        }
+
+        function renderLog() {
+            const logEl = document.getElementById('game-log');
+            logEl.innerHTML = (game.logs || []).map(entry => `
+                <div class="flex gap-1.5 leading-snug ${entry.colorClass}">
+                    <span class="text-[10px] text-slate-500 font-mono shrink-0 mt-0.5">[${entry.time}]</span>
+                    <span>${entry.message}</span>
+                </div>
+            `).join('');
+        }
+
+        function showVictoryModalFromState() {
+            if (!game.winnerInfo) return;
+            const winner = getPlayer(game.winnerInfo.id);
+            if (!winner) return;
+            playSound('win');
+
+            document.getElementById('victory-icon').textContent = winner.emoji;
+            document.getElementById('victory-name').textContent = `${winner.name.toUpperCase()} CHIẾN THẮNG!`;
+            document.getElementById('victory-reason').textContent = `${winner.playerName} — ${game.winnerInfo.reason}`;
+
+            const sorted = [...game.players].sort((a, b) => (b.alive - a.alive) || (b.vp - a.vp) || (b.hp - a.hp));
+            document.getElementById('victory-scoreboard').innerHTML = sorted.map((p, idx) => `
+                <div class="flex items-center justify-between text-xs sm:text-sm px-2.5 py-1.5 rounded-lg ${p.id === winner.id ? 'bg-yellow-400/20 border border-yellow-400' : 'bg-slate-900/60'}">
+                    <span class="font-bold">${idx + 1}. ${p.emoji} ${p.name} (${p.playerName}) ${!p.alive ? '💀' : ''}</span>
+                    <span class="font-extrabold text-yellow-300">${p.vp}⭐ | ${p.hp}❤️</span>
+                </div>
+            `).join('');
+
+            document.getElementById('btn-play-again').classList.toggle('hidden', mode === 'ONLINE' && !isHost());
+            document.getElementById('victory-modal').classList.remove('hidden');
+        }
+
+        window.playAgain = async function () {
+            document.getElementById('victory-modal').classList.add('hidden');
+            if (mode === 'ONLINE' && isHost()) {
+                myAssignedNotified = false;
+                setupMatchState(game.lobbyPlayers);
+                await syncGameToFirestore();
+            } else if (mode === 'OFFLINE') {
+                startOfflineGame();
+            }
+        };
+
+        /* =========================================
+           13. ĐIỀU HƯỚNG MÀN HÌNH & MODAL
+           ========================================= */
+        window.openRulesModal = () => document.getElementById('rules-modal').classList.remove('hidden');
+        window.closeRulesModal = () => document.getElementById('rules-modal').classList.add('hidden');
+
+        window.openCardDetail = (cardId) => {
+            const card = POWER_CARDS_MASTER.find(c => c.id === cardId);
+            if (!card) return;
+            const badge = document.getElementById('cd-badge');
+            badge.textContent = card.type === 'keep' ? 'THẺ DUY TRÌ' : 'THẺ DÙNG NGAY';
+            badge.className = `inline-block text-xs font-black px-2.5 py-1 rounded-full border-2 border-black mb-2 ${card.type === 'keep' ? 'bg-cyan-400 text-black' : 'bg-amber-400 text-black'}`;
+            document.getElementById('cd-title').textContent = card.name;
+            document.getElementById('cd-cost').textContent = `Chi phí gốc: ${card.cost}⚡`;
+            document.getElementById('cd-desc').textContent = card.desc;
+            document.getElementById('card-detail-modal').classList.remove('hidden');
+        };
+        window.closeCardDetailModal = () => document.getElementById('card-detail-modal').classList.add('hidden');
+
+        window.confirmRestart = () => document.getElementById('restart-modal').classList.remove('hidden');
+        window.closeRestartModal = () => document.getElementById('restart-modal').classList.add('hidden');
+
+        window.exitToHome = function () {
+            clearTimeout(botTimer);
+            isAutoHandlingTimeout = false;
+            isAutoHandlingYield = false;
+            if (roomUnsubscribe) { roomUnsubscribe(); roomUnsubscribe = null; }
+            cleanupPeer();
+            roomCode = null;
+            game = null;
+            document.getElementById('restart-modal').classList.add('hidden');
+            document.getElementById('victory-modal').classList.add('hidden');
+            document.getElementById('yield-modal').classList.add('hidden');
+            showScreen('screen-home');
+        };
+
+        window.leaveOnlineRoom = function () {
+            window.exitToHome();
+        };
+
+        window.onload = function () {
+            renderOfflineSelector();
+            initOnlineEngine();
+            startCountdownLoop();
+
+            // Tự động nhận diện ?room=XXXXXX trên URL để điền sẵn mã phòng
+            const params = new URLSearchParams(window.location.search);
+            const inviteRoom = params.get('room');
+            if (inviteRoom && inviteRoom.trim().length >= 4) {
+                const code = inviteRoom.trim().toUpperCase().slice(0, 6);
+                const input = document.getElementById('join-room-input');
+                if (input) input.value = code;
+                showToast(`🔗 Đã điền sẵn mã phòng ${code} từ link mời! Bấm VÀO để tham gia.`, 'bg-cyan-400 text-slate-950');
+            }
+        };
+    </script>
+</body>
+</html>
