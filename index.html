@@ -8,8 +8,11 @@
     <script src="https://cdn.tailwindcss.com"></script>
     <!-- Tone.js cho hiệu ứng âm thanh -->
     <script src="https://cdnjs.cloudflare.com/ajax/libs/tone/14.8.49/Tone.js"></script>
-    <!-- MQTT.js cho kết nối Online thuần tĩnh (chạy trực tiếp trên GitHub Pages, không cần Firestore) -->
-    <script src="https://cdn.jsdelivr.net/npm/mqtt@5.10.1/dist/mqtt.min.js"></script>
+    <!-- MQTT.js v4.3.7 & PeerJS v1.5.4 (ưu tiên jsDelivr nhanh tại VN, kèm unpkg dự phòng) -->
+    <script src="https://cdn.jsdelivr.net/npm/mqtt@4.3.7/dist/mqtt.min.js"
+            onerror="var s=document.createElement('script');s.src='https://unpkg.com/mqtt@4.3.7/dist/mqtt.min.js';s.onload=function(){if(window.retryOnlineConnect)window.retryOnlineConnect();};document.head.appendChild(s);"></script>
+    <script src="https://cdn.jsdelivr.net/npm/peerjs@1.5.4/dist/peerjs.min.js"
+            onerror="var s=document.createElement('script');s.src='https://unpkg.com/peerjs@1.5.4/dist/peerjs.min.js';document.head.appendChild(s);"></script>
     <!-- Google Fonts: Bangers & Be Vietnam Pro -->
     <link rel="preconnect" href="https://fonts.googleapis.com">
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
@@ -236,9 +239,15 @@
                             <h2 class="font-comic text-3xl text-cyan-300 flex items-center gap-2">
                                 <span>🌐</span> CHƠI ONLINE
                             </h2>
-                            <span id="online-status-badge" class="text-[10px] font-black px-2.5 py-1 rounded-lg bg-amber-400 text-black">
-                                🟡 Đang kết nối...
-                            </span>
+                            <div class="flex items-center gap-1.5">
+                                <span id="online-status-badge" class="text-[10px] font-black px-2.5 py-1 rounded-lg bg-amber-400 text-black">
+                                    🟡 Đang kết nối...
+                                </span>
+                                <button onclick="retryOnlineConnect()" title="Thử kết nối lại"
+                                    class="comic-btn px-2 py-1 rounded-lg bg-slate-800 text-cyan-300 text-[10px] font-black">
+                                    🔄
+                                </button>
+                            </div>
                         </div>
                         <p class="text-xs sm:text-sm text-slate-300 mb-4 leading-relaxed">
                             Tạo phòng chia sẻ mã cho bạn bè (2–7 người) hoặc nhập mã phòng để tham gia ngay. Hỗ trợ thêm Bot Khó!
@@ -695,22 +704,33 @@
          ========================================= -->
     <script>
         /* =========================================
-           1. KẾT NỐI ONLINE THUẦN TĨNH (KHÔNG DÙNG FIRESTORE)
+           1. KẾT NỐI ONLINE THUẦN TĨNH 2 TẦNG (GITHUB PAGES)
+           - Tầng 1: Đua song song EMQX (E) & HiveMQ (H) qua WSS
+           - Tầng 2: Tự động chuyển PeerJS cổng 443 (P) nếu mạng chặn cổng 8084/8884
            ========================================= */
-        const MQTT_BROKERS = [
-            "wss://broker.emqx.io:8084/mqtt",
-            "wss://broker.hivemq.com:8884/mqtt"
+        const MQTT_BROKER_MAP = {
+            E: { url: "wss://broker.emqx.io:8084/mqtt", label: "EMQX" },
+            H: { url: "wss://broker.hivemq.com:8884/mqtt", label: "HiveMQ" }
+        };
+        const PEER_ICE_SERVERS = [
+            { urls: "stun:stun.l.google.com:19302" },
+            { urls: "stun:stun1.l.google.com:19302" },
+            { urls: "stun:stun.cloudflare.com:3478" }
         ];
-        const ROOM_TOPIC_PREFIX = "kot_gh_v3";
+        const ROOM_TOPIC_PREFIX = "kot_gh_v4";
 
+        let activeTransport = null; // 'E' | 'H' | 'P'
         let mqttClient = null;
-        let currentBrokerIndex = 0;
+        let peerInstance = null;
+        let peerHostConns = {};
+        let peerGuestConn = null;
         let subscribedTopic = null;
         let pendingJoinCode = null;
         let pendingJoinNickname = null;
         let pendingJoinTimer = null;
         let onlineReady = false;
         let autoReconnectChecked = false;
+        let connectGeneration = 0;
 
         const STORAGE_KEYS = {
             NAME: "kot_player_name",
@@ -782,6 +802,41 @@
             return `${ROOM_TOPIC_PREFIX}/${code}/state`;
         }
 
+        function playTone(type) {
+            if (!soundEnabled || typeof Tone === 'undefined') return;
+            try {
+                if (Tone.context && Tone.context.state !== 'running') {
+                    Tone.start().catch(() => {});
+                }
+                if (!synth) {
+                    synth = new Tone.Synth({
+                        oscillator: { type: 'triangle' },
+                        envelope: { attack: 0.01, decay: 0.1, sustain: 0.05, release: 0.15 }
+                    }).toDestination();
+                }
+                const now = Tone.now();
+                if (type === 'roll') {
+                    synth.triggerAttackRelease('C5', '16n', now);
+                } else if (type === 'hit') {
+                    synth.triggerAttackRelease('C3', '16n', now);
+                } else if (type === 'buy') {
+                    synth.triggerAttackRelease('E5', '16n', now);
+                } else if (type === 'tick') {
+                    synth.triggerAttackRelease('A5', '32n', now);
+                } else if (type === 'win') {
+                    synth.triggerAttackRelease('C5', '8n', now);
+                    synth.triggerAttackRelease('E5', '8n', now + 0.12);
+                    synth.triggerAttackRelease('G5', '4n', now + 0.24);
+                }
+            } catch (e) {}
+        }
+
+        window.toggleSound = function () {
+            soundEnabled = !soundEnabled;
+            const btn = document.getElementById('btn-sound-toggle');
+            if (btn) btn.textContent = soundEnabled ? '🔊' : '🔇';
+        };
+
         function setOnlineButtonsLoading(isLoading, joinText = 'VÀO', createText = '✨ TẠO PHÒNG MỚI') {
             const btnCreate = document.getElementById('btn-create-room');
             const btnJoin = document.getElementById('btn-join-room');
@@ -849,232 +904,693 @@
             } catch (e) {}
         }
 
-        function initOnlineTransport(brokerIdx = 0) {
-            if (typeof mqtt === 'undefined') {
-                setOnlineStatus('error', '🔴 Thiếu thư viện mạng');
+        function attachMqttHandlers(client, brokerKey) {
+            const label = MQTT_BROKER_MAP[brokerKey].label;
+            client.on('reconnect', () => {
+                if (client !== mqttClient) return;
+                onlineReady = false;
+                setOnlineStatus('connecting', `🟡 Nối lại (${label})...`);
+            });
+            client.on('offline', () => {
+                if (client !== mqttClient) return;
+                onlineReady = false;
+                setOnlineStatus('connecting', '🟡 Mất kết nối...');
+            });
+            client.on('connect', () => {
+                if (client !== mqttClient) return;
+                onlineReady = true;
+                activeTransport = brokerKey;
+                setOnlineStatus('ready', `🟢 Online (${label})`);
                 setOnlineButtonsLoading(false);
-                return;
-            }
+                if (mode === 'ONLINE' && roomCode && (activeTransport === 'E' || activeTransport === 'H')) {
+                    const topic = getRoomStateTopic(roomCode);
+                    subscribedTopic = topic;
+                    client.subscribe(topic, { qos: 1 });
+                }
+            });
+            client.on('message', (topic, messageBuffer) => {
+                if (client !== mqttClient) return;
+                handleMqttMessage(topic, messageBuffer.toString());
+            });
+        }
 
-            currentBrokerIndex = brokerIdx % MQTT_BROKERS.length;
-            const brokerUrl = MQTT_BROKERS[currentBrokerIndex];
+        function probeMqttBroker(brokerKey, timeoutMs = 7000) {
+            return new Promise((resolve, reject) => {
+                if (typeof mqtt === 'undefined') {
+                    reject(new Error('MQTT library not loaded'));
+                    return;
+                }
+                const broker = MQTT_BROKER_MAP[brokerKey];
+                let settled = false;
+                let client = null;
+
+                const timer = setTimeout(() => {
+                    if (settled) return;
+                    settled = true;
+                    try { if (client) client.end(true); } catch (e) {}
+                    reject(new Error(`Timeout ${broker.label}`));
+                }, timeoutMs);
+
+                try {
+                    client = mqtt.connect(broker.url, {
+                        clientId: `kot_${brokerKey}_${mySessionUid}_${Math.random().toString(36).slice(2, 6)}`,
+                        protocolVersion: 4,
+                        clean: true,
+                        connectTimeout: timeoutMs - 500,
+                        reconnectPeriod: 0,
+                        keepalive: 30
+                    });
+
+                    client.once('connect', () => {
+                        if (settled) {
+                            try { client.end(true); } catch (e) {}
+                            return;
+                        }
+                        settled = true;
+                        clearTimeout(timer);
+                        if (client.options) client.options.reconnectPeriod = 3000;
+                        resolve({ key: brokerKey, client });
+                    });
+
+                    client.once('error', (err) => {
+                        if (settled) return;
+                        settled = true;
+                        clearTimeout(timer);
+                        try { client.end(true); } catch (e) {}
+                        reject(err || new Error(`Error ${broker.label}`));
+                    });
+                } catch (err) {
+                    if (!settled) {
+                        settled = true;
+                        clearTimeout(timer);
+                        reject(err);
+                    }
+                }
+            });
+        }
+
+        function isWebSocketBlockedError(err) {
+            if (!err) return false;
+            const msg = String(err.message || err.name || err);
+            return err.name === 'SecurityError' || /not allowed|SecurityError|Content Security Policy/i.test(msg);
+        }
+
+        function raceMqttBrokers() {
+            const keys = Object.keys(MQTT_BROKER_MAP);
+            return new Promise((resolve, reject) => {
+                let won = false;
+                let failedCount = 0;
+
+                keys.forEach((key) => {
+                    probeMqttBroker(key, 6500)
+                        .then((res) => {
+                            if (won) {
+                                try { res.client.end(true); } catch (e) {}
+                                return;
+                            }
+                            won = true;
+                            resolve(res);
+                        })
+                        .catch(() => {
+                            failedCount += 1;
+                            if (!won && failedCount === keys.length) {
+                                reject(new Error('All MQTT brokers failed'));
+                            }
+                        });
+                });
+            });
+        }
+
+        async function initOnlineTransport() {
+            const gen = ++connectGeneration;
+            onlineReady = false;
             setOnlineStatus('connecting', '🟡 Đang kết nối...');
             setOnlineButtonsLoading(true, '⏳...', '🟡 Đang kết nối...');
 
             if (mqttClient) {
-                try { mqttClient.end(true); } catch (e) {}
+                const old = mqttClient;
                 mqttClient = null;
+                try { old.end(true); } catch (e) {}
             }
 
-            let switchedOnTimeout = false;
-            const connectFallbackTimer = setTimeout(() => {
-                if (!onlineReady && !switchedOnTimeout) {
-                    switchedOnTimeout = true;
-                    initOnlineTransport(currentBrokerIndex + 1);
-                }
-            }, 6000);
+            // Chờ thư viện tải tối đa 2 giây nếu CDN đang phản hồi chậm
+            if (typeof mqtt === 'undefined' && typeof Peer === 'undefined') {
+                await new Promise(r => setTimeout(r, 1800));
+                if (gen !== connectGeneration) return;
+            }
 
-            try {
-                mqttClient = mqtt.connect(brokerUrl, {
-                    clientId: `kot_${mySessionUid}_${Math.random().toString(36).slice(2, 6)}`,
-                    clean: true,
-                    connectTimeout: 5000,
-                    reconnectPeriod: 2500,
-                    keepalive: 30
-                });
-
-                mqttClient.on('connect', () => {
-                    clearTimeout(connectFallbackTimer);
+            // Tầng 1: Đua song song EMQX & HiveMQ
+            if (typeof mqtt !== 'undefined') {
+                try {
+                    const winner = await raceMqttBrokers();
+                    if (gen !== connectGeneration) {
+                        try { winner.client.end(true); } catch (e) {}
+                        return;
+                    }
+                    mqttClient = winner.client;
+                    activeTransport = winner.key;
                     onlineReady = true;
-                    setOnlineStatus('ready', '🟢 Sẵn sàng Online');
+                    attachMqttHandlers(mqttClient, winner.key);
+                    setOnlineStatus('ready', `🟢 Online (${MQTT_BROKER_MAP[winner.key].label})`);
                     setOnlineButtonsLoading(false);
-
-                    // Đăng ký lại kênh phòng nếu đang ở trong phòng
-                    if (mode === 'ONLINE' && roomCode) {
-                        const topic = getRoomStateTopic(roomCode);
-                        subscribedTopic = topic;
-                        mqttClient.subscribe(topic, { qos: 1 });
-                    }
                     checkInviteLinkOnReady();
-                });
-
-                mqttClient.on('reconnect', () => {
-                    onlineReady = false;
-                    setOnlineStatus('connecting', '🟡 Đang kết nối lại...');
-                });
-
-                mqttClient.on('offline', () => {
-                    onlineReady = false;
-                    setOnlineStatus('error', '🔴 Mất mạng');
-                });
-
-                mqttClient.on('error', () => {
-                    if (!onlineReady && !switchedOnTimeout) {
-                        clearTimeout(connectFallbackTimer);
-                        switchedOnTimeout = true;
-                        initOnlineTransport(currentBrokerIndex + 1);
+                    return;
+                } catch (e) {
+                    if (gen !== connectGeneration) return;
+                    if (isWebSocketBlockedError(e)) {
+                        setOnlineStatus('error', '🔒 Preview chặn WSS (Chơi Offline / GitHub)');
+                        setOnlineButtonsLoading(false);
+                        return;
                     }
-                });
+                }
+            }
 
-                mqttClient.on('message', (topic, messageBuffer) => {
-                    handleMqttMessage(topic, messageBuffer.toString());
-                });
-            } catch (err) {
-                clearTimeout(connectFallbackTimer);
-                setOnlineStatus('error', '🔴 Lỗi kết nối');
+            // Tầng 2: Tự động chuyển sang PeerJS cổng 443 chuẩn HTTPS
+            if (typeof Peer !== 'undefined' && navigator.onLine !== false) {
+                activeTransport = 'P';
+                onlineReady = true;
+                setOnlineStatus('ready', '🟢 Online (P2P-443)');
                 setOnlineButtonsLoading(false);
+                checkInviteLinkOnReady();
+                return;
+            }
+
+            setOnlineStatus('error', '🔴 Lỗi mạng (bấm 🔄)');
+            setOnlineButtonsLoading(false);
+        }
+
+        window.retryOnlineConnect = function () {
+            initOnlineTransport();
+        };
+
+        /* =========================================
+           2. DỮ LIỆU GAME: 7 QUÁI VẬT, XÚC XẮC & 24 THẺ SỨC MẠNH
+           ========================================= */
+        const DICE_FACES = ['1', '2', '3', 'ENERGY', 'HEAL', 'CLAW'];
+
+        const MONSTERS = [
+            { id: 'gigazaur', name: 'Gigazaur', emoji: '🦖', color: 'from-emerald-600 to-green-800', border: 'border-emerald-400' },
+            { id: 'cyberkitty', name: 'Cyber Kitty', emoji: '🐱', color: 'from-pink-600 to-fuchsia-800', border: 'border-pink-400' },
+            { id: 'spacepenguin', name: 'Space Penguin', emoji: '🐧', color: 'from-sky-500 to-blue-800', border: 'border-sky-400' },
+            { id: 'alienoid', name: 'Alienoid', emoji: '👽', color: 'from-lime-500 to-teal-800', border: 'border-lime-400' },
+            { id: 'mekadragon', name: 'Meka Dragon', emoji: '🐉', color: 'from-red-600 to-rose-900', border: 'border-red-400' },
+            { id: 'theking', name: 'The King', emoji: '🦍', color: 'from-amber-600 to-orange-900', border: 'border-amber-400' },
+            { id: 'kraken', name: 'Kraken', emoji: '🐙', color: 'from-purple-600 to-indigo-900', border: 'border-purple-400' }
+        ];
+
+        const POWER_CARDS = [
+            // 12 Thẻ DUY TRÌ (KEEP)
+            { id: 'extrahead', name: 'Thêm Đầu', cost: 7, type: 'KEEP', desc: 'Bạn luôn được tung thêm +1 viên xúc xắc trong mỗi lượt.' },
+            { id: 'giantbrain', name: 'Não Khổng Lồ', cost: 5, type: 'KEEP', desc: 'Bạn có thêm +1 lần tung xúc xắc mỗi lượt.' },
+            { id: 'acidattack', name: 'Tấn Công Axit', cost: 6, type: 'KEEP', desc: 'Gây thêm +1 sát thương mỗi khi tung ra ít nhất 1 mặt 🐾.' },
+            { id: 'spikedtail', name: 'Đuôi Gai', cost: 5, type: 'KEEP', desc: 'Gây thêm +1 sát thương mỗi khi tung ra ít nhất 1 mặt 🐾.' },
+            { id: 'urbavore', name: 'Kẻ Phàm Ăn Đô Thị', cost: 4, type: 'KEEP', desc: 'Đầu lượt ở trong Tokyo nhận +3⭐ (thay vì +2⭐) và +1 sát thương khi đánh từ Tokyo.' },
+            { id: 'armorplating', name: 'Giáp Sắt', cost: 4, type: 'KEEP', desc: 'Miễn nhiễm hoàn toàn với các đòn đánh chỉ gây đúng 1 sát thương.' },
+            { id: 'alienmetabolism', name: 'Trao Đổi Chất', cost: 3, type: 'KEEP', desc: 'Giảm 1⚡ khi mua mọi Thẻ Sức Mạnh (tối thiểu 1⚡).' },
+            { id: 'friendchildren', name: 'Bạn Của Trẻ Em', cost: 3, type: 'KEEP', desc: 'Nhận thêm +1⚡ mỗi khi bạn nhận năng lượng từ xúc xắc.' },
+            { id: 'regeneration', name: 'Tái Tạo Siêu Tốc', cost: 4, type: 'KEEP', desc: 'Hồi thêm +1❤️ mỗi khi bạn hồi máu bằng mặt xúc xắc ❤️.' },
+            { id: 'burrowing', name: 'Đào Hầm Đột Kích', cost: 5, type: 'KEEP', desc: '+1 sát thương khi đánh kẻ trong Tokyo; gây 1 sát thương cho kẻ tấn công khi bạn rút lui.' },
+            { id: 'evenbigger', name: 'Khổng Lồ Hóa', cost: 4, type: 'KEEP', desc: 'Tăng giới hạn máu tối đa lên +2 và hồi ngay +2❤️.' },
+            { id: 'herbivore', name: 'Quái Vật Ăn Cỏ', cost: 5, type: 'KEEP', desc: 'Cuối lượt, nếu bạn không gây sát thương cho bất kỳ ai, nhận ngay +1⭐.' },
+            // 12 Thẻ DÙNG NGAY (DISCARD)
+            { id: 'cornerstore', name: 'Cửa Hàng Góc Phố', cost: 3, type: 'DISCARD', effect: 'vp1', desc: 'Nhận ngay +1⭐.' },
+            { id: 'skyscraper', name: 'Đập Tòa Chọc Trời', cost: 4, type: 'DISCARD', effect: 'vp2', desc: 'Nhận ngay +2⭐.' },
+            { id: 'commutertrain', name: 'Chuyến Tàu Điện', cost: 5, type: 'DISCARD', effect: 'vp3', desc: 'Nhận ngay +3⭐.' },
+            { id: 'oiltanker', name: 'Tàu Chở Dầu Lớn', cost: 6, type: 'DISCARD', effect: 'vp4', desc: 'Nhận ngay +4⭐.' },
+            { id: 'heal', name: 'Hồi Phục Khẩn Cấp', cost: 3, type: 'DISCARD', effect: 'heal2', desc: 'Hồi ngay +2❤️ (có tác dụng kể cả khi đang ở trong Tokyo).' },
+            { id: 'energize', name: 'Trạm Biến Áp', cost: 6, type: 'DISCARD', effect: 'energy9', desc: 'Nhận ngay +9⚡ để mua sắm thỏa thích.' },
+            { id: 'tanks', name: 'Xe Tăng Thiết Giáp', cost: 4, type: 'DISCARD', effect: 'tank', desc: 'Nhận ngay +4⭐ nhưng tự chịu -3❤️.' },
+            { id: 'jets', name: 'Tiêm Kích Phản Lực', cost: 5, type: 'DISCARD', effect: 'jets', desc: 'Nhận ngay +5⭐ nhưng tự chịu -4❤️.' },
+            { id: 'nuclearpower', name: 'Nhà Máy Hạt Nhân', cost: 6, type: 'DISCARD', effect: 'nuclear', desc: 'Nhận ngay +2⭐ và hồi +3❤️.' },
+            { id: 'highaltitude', name: 'Đánh Bom Tầm Cao', cost: 7, type: 'DISCARD', effect: 'bombAll3', desc: 'Gây 3 sát thương lên TẤT CẢ các quái vật khác.' },
+            { id: 'gasrefinery', name: 'Nhà Máy Lọc Dầu', cost: 6, type: 'DISCARD', effect: 'gasRefinery', desc: 'Nhận +2⭐ và gây 3 sát thương lên TẤT CẢ đối thủ.' },
+            { id: 'evacuation', name: 'Lệnh Sơ Tán', cost: 7, type: 'DISCARD', effect: 'evacuate', desc: 'Tất cả các quái vật khác bị trừ -5⭐.' }
+        ];
+
+        /* =========================================
+           5. QUẢN LÝ PHÒNG ONLINE (MQTT RELAY + PEERJS 443 DỰ PHÒNG)
+           ========================================= */
+        function generateRoomCode(prefixChar) {
+            const chars = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
+            let code = prefixChar || 'E';
+            for (let i = 0; i < 5; i++) code += chars[Math.floor(Math.random() * chars.length)];
+            return code;
+        }
+
+        function unsubscribeCurrentRoom() {
+            if (mqttClient && subscribedTopic) {
+                try { mqttClient.unsubscribe(subscribedTopic); } catch (e) {}
+            }
+            subscribedTopic = null;
+
+            Object.values(peerHostConns).forEach(c => {
+                try { c.close(); } catch (e) {}
+            });
+            peerHostConns = {};
+            if (peerGuestConn) {
+                try { peerGuestConn.close(); } catch (e) {}
+                peerGuestConn = null;
+            }
+            if (peerInstance) {
+                try { peerInstance.destroy(); } catch (e) {}
+                peerInstance = null;
             }
         }
 
-        function handleMqttMessage(topic, rawMsg) {
-            if (!rawMsg) return;
+        function broadcastPeerState(excludePeerId = null) {
+            if (!game) return;
+            const packet = { type: 'STATE', data: sanitizePayload(game) };
+            Object.entries(peerHostConns).forEach(([pid, conn]) => {
+                if (pid === excludePeerId) return;
+                if (conn && conn.open) {
+                    try { conn.send(packet); } catch (e) {}
+                }
+            });
+        }
+
+        function publishRoomState() {
+            if (mode !== 'ONLINE' || !roomCode || !game || !onlineReady) return;
+            try {
+                game._ver = (game._ver || 0) + 1;
+                game._ts = Date.now();
+                game._sender = mySessionUid;
+
+                if (activeTransport === 'P') {
+                    if (isHost()) {
+                        broadcastPeerState();
+                    } else if (peerGuestConn && peerGuestConn.open) {
+                        peerGuestConn.send({ type: 'STATE', data: sanitizePayload(game) });
+                    }
+                    return;
+                }
+
+                if (!mqttClient) return;
+                const topic = getRoomStateTopic(roomCode);
+                const payload = JSON.stringify(sanitizePayload(game));
+                mqttClient.publish(topic, payload, { qos: 1, retain: true });
+            } catch (err) {
+                console.error("Publish state error:", err);
+                showToast('⚠️ Không gửi được dữ liệu phòng, đang thử kết nối lại...', 'bg-rose-500 text-white');
+            }
+        }
+
+        function applyIncomingOnlineState(data) {
+            game = data;
+            if (game.status === 'LOBBY') {
+                showScreen('screen-lobby');
+                renderLobby();
+            } else {
+                showScreen('screen-game');
+                handleIncomingOnlineState();
+            }
+        }
+
+        function handlePeerHostIncoming(conn, msg) {
+            if (!msg || !game) return;
+            if (msg.type === 'JOIN') {
+                const { uid, name } = msg;
+                if (game.status === 'LOBBY') {
+                    const list = Array.isArray(game.lobbyPlayers) ? game.lobbyPlayers : [];
+                    const exists = list.some(p => p.uid === uid);
+                    if (!exists) {
+                        if (list.length >= 7) {
+                            try { conn.send({ type: 'ERROR', message: '⚠️ Phòng đã đủ tối đa 7 chiến binh!' }); } catch (e) {}
+                            return;
+                        }
+                        list.push({ uid, name: name || 'Kaiju Player', isBot: false });
+                        game.lobbyPlayers = list;
+                    }
+                    game._ver = (game._ver || 0) + 1;
+                    game._ts = Date.now();
+                    game._sender = mySessionUid;
+                    renderLobby();
+                    broadcastPeerState();
+                } else {
+                    const inMatch = Array.isArray(game.players) && game.players.some(p => p.uid === uid);
+                    if (inMatch) {
+                        try { conn.send({ type: 'STATE', data: sanitizePayload(game) }); } catch (e) {}
+                    } else {
+                        try { conn.send({ type: 'ERROR', message: '⚠️ Phòng này đang trong trận đấu!' }); } catch (e) {}
+                    }
+                }
+            } else if (msg.type === 'STATE' && msg.data) {
+                const incoming = msg.data;
+                if ((incoming._ver || 0) < (game._ver || 0) && (incoming._ts || 0) < (game._ts || 0)) return;
+                applyIncomingOnlineState(incoming);
+                broadcastPeerState(conn.peer);
+            }
+        }
+
+        window.createOnlineRoom = function () {
+            if (!onlineReady || !activeTransport) {
+                showToast('🟡 Đang kết nối máy chủ mạng, vui lòng thử lại sau 2 giây...', 'bg-amber-400 text-black');
+                initOnlineTransport();
+                return;
+            }
+
+            const nickname = document.getElementById('player-nickname').value.trim() || loadSavedPlayerName() || 'Kaiju Master';
+            savePlayerName(nickname);
+            document.getElementById('player-nickname').value = nickname;
+
+            const newCode = generateRoomCode(activeTransport);
+            unsubscribeCurrentRoom();
+
+            const initialRoom = {
+                roomCode: newCode,
+                hostUid: mySessionUid,
+                status: 'LOBBY',
+                createdAt: Date.now(),
+                _ver: 1,
+                lobbyPlayers: [
+                    { uid: mySessionUid, name: nickname, isBot: false }
+                ],
+                turnNumber: 1,
+                currentPlayerIdx: 0,
+                phase: 'ROLL',
+                players: [],
+                tokyoCity: null,
+                tokyoBay: null,
+                bayOpen: false,
+                dice: [],
+                rollsLeft: 3,
+                hasRolledOnce: false,
+                pendingYieldQueue: [],
+                pendingAttackerId: null,
+                deck: [],
+                discardPile: [],
+                shop: [],
+                logs: [],
+                lastHitEvent: null,
+                winnerInfo: null,
+                turnDeadline: null,
+                yieldDeadline: null,
+                autoEndAfterResolve: false,
+                dealtDamageThisTurn: false
+            };
+
+            if (activeTransport === 'P') {
+                if (typeof Peer === 'undefined') {
+                    showToast('🔴 Không tải được thư viện P2P, hãy bấm 🔄 thử lại!', 'bg-rose-500 text-white');
+                    return;
+                }
+                setOnlineButtonsLoading(true, 'VÀO', '⏳ Đang mở phòng P2P...');
+                let peer;
+                try {
+                    peer = new Peer(`kot-gh-v4-${newCode}`, {
+                        debug: 0,
+                        config: { iceServers: PEER_ICE_SERVERS }
+                    });
+                } catch (err) {
+                    setOnlineButtonsLoading(false);
+                    if (isWebSocketBlockedError(err)) {
+                        setOnlineStatus('error', '🔒 Preview chặn WSS (Chơi Offline / GitHub)');
+                        showToast('🔒 Môi trường Preview chặn kết nối WebSocket Online. Hãy chơi Offline hoặc mở tệp trên GitHub Pages!', 'bg-amber-400 text-black');
+                    } else {
+                        showToast('❌ Không mở được phòng P2P. Hãy bấm 🔄 thử lại!', 'bg-rose-500 text-white');
+                    }
+                    return;
+                }
+                peerInstance = peer;
+
+                const openTimer = setTimeout(() => {
+                    if (mode !== 'ONLINE' || roomCode !== newCode) {
+                        unsubscribeCurrentRoom();
+                        setOnlineButtonsLoading(false);
+                        showToast('❌ Không mở được phòng P2P. Hãy bấm 🔄 thử lại!', 'bg-rose-500 text-white');
+                    }
+                }, 8000);
+
+                peer.on('open', () => {
+                    clearTimeout(openTimer);
+                    setOnlineButtonsLoading(false);
+                    mode = 'ONLINE';
+                    roomCode = newCode;
+                    game = initialRoom;
+                    myAssignedNotified = false;
+                    saveRoomCode(newCode);
+                    showScreen('screen-lobby');
+                    renderLobby();
+                    showToast(`✨ Đã tạo phòng ${newCode} (P2P-443)! Chia sẻ mã cho bạn bè.`, 'bg-cyan-400 text-slate-950');
+                });
+
+                peer.on('connection', (conn) => {
+                    peerHostConns[conn.peer] = conn;
+                    conn.on('data', (msg) => handlePeerHostIncoming(conn, msg));
+                    conn.on('close', () => { delete peerHostConns[conn.peer]; });
+                    conn.on('error', () => { delete peerHostConns[conn.peer]; });
+                });
+
+                peer.on('disconnected', () => {
+                    if (peer === peerInstance && !peer.destroyed) {
+                        try { peer.reconnect(); } catch (e) {}
+                    }
+                });
+
+                peer.on('error', () => {
+                    clearTimeout(openTimer);
+                    setOnlineButtonsLoading(false);
+                    if (mode !== 'ONLINE') {
+                        showToast('❌ Lỗi mở phòng P2P. Hãy thử tạo lại!', 'bg-rose-500 text-white');
+                    }
+                });
+                return;
+            }
+
+            mode = 'ONLINE';
+            roomCode = newCode;
+            game = initialRoom;
+            myAssignedNotified = false;
+            saveRoomCode(newCode);
+
+            const topic = getRoomStateTopic(newCode);
+            subscribedTopic = topic;
+            mqttClient.subscribe(topic, { qos: 1 }, () => {
+                publishRoomState();
+            });
+
+            showScreen('screen-lobby');
+            renderLobby();
+            showToast(`✨ Đã tạo phòng ${newCode}! Chia sẻ mã hoặc link cho bạn bè.`, 'bg-cyan-400 text-slate-950');
+        };
+
+        window.joinOnlineRoom = async function () {
+            const rawInput = document.getElementById('join-room-input').value;
+            const code = extractRoomCode(rawInput);
+            if (code.length < 4) {
+                showToast('⚠️ Vui lòng nhập mã phòng 6 ký tự hợp lệ!', 'bg-amber-400 text-black');
+                return;
+            }
+            document.getElementById('join-room-input').value = code;
+
+            const nickname = document.getElementById('player-nickname').value.trim() || loadSavedPlayerName() || 'Kaiju Player';
+            savePlayerName(nickname);
+            document.getElementById('player-nickname').value = nickname;
+
+            const targetTransport = (code[0] === 'E' || code[0] === 'H' || code[0] === 'P')
+                ? code[0]
+                : (activeTransport || 'E');
+
+            unsubscribeCurrentRoom();
+            clearTimeout(pendingJoinTimer);
+            setOnlineButtonsLoading(true, '⏳...', '✨ TẠO PHÒNG MỚI');
+
+            // Chế độ PeerJS cổng 443
+            if (targetTransport === 'P') {
+                if (typeof Peer === 'undefined') {
+                    setOnlineButtonsLoading(false);
+                    showToast('🔴 Không tải được thư viện P2P!', 'bg-rose-500 text-white');
+                    return;
+                }
+                activeTransport = 'P';
+                onlineReady = true;
+                let peer;
+                try {
+                    peer = new Peer(undefined, {
+                        debug: 0,
+                        config: { iceServers: PEER_ICE_SERVERS }
+                    });
+                } catch (err) {
+                    setOnlineButtonsLoading(false);
+                    if (isWebSocketBlockedError(err)) {
+                        setOnlineStatus('error', '🔒 Preview chặn WSS (Chơi Offline / GitHub)');
+                        showToast('🔒 Môi trường Preview chặn kết nối WebSocket Online. Hãy chơi Offline hoặc mở tệp trên GitHub Pages!', 'bg-amber-400 text-black');
+                    } else {
+                        showToast(`❌ Không kết nối được tới phòng ${code}!`, 'bg-rose-500 text-white');
+                    }
+                    return;
+                }
+                peerInstance = peer;
+
+                let joined = false;
+                pendingJoinTimer = setTimeout(() => {
+                    if (!joined) {
+                        unsubscribeCurrentRoom();
+                        clearSavedRoomCode();
+                        setOnlineButtonsLoading(false);
+                        showToast(`❌ Không tìm thấy phòng ${code} hoặc Chủ phòng đã thoát!`, 'bg-rose-500 text-white');
+                    }
+                }, 9000);
+
+                peer.on('open', () => {
+                    const conn = peer.connect(`kot-gh-v4-${code}`, { serialization: 'json', reliable: true });
+                    peerGuestConn = conn;
+                    conn.on('open', () => {
+                        conn.send({ type: 'JOIN', uid: mySessionUid, name: nickname });
+                    });
+                    conn.on('data', (msg) => {
+                        if (!msg) return;
+                        if (msg.type === 'ERROR') {
+                            clearTimeout(pendingJoinTimer);
+                            unsubscribeCurrentRoom();
+                            clearSavedRoomCode();
+                            setOnlineButtonsLoading(false);
+                            showToast(msg.message || 'Không thể vào phòng!', 'bg-amber-400 text-black');
+                            return;
+                        }
+                        if (msg.type === 'STATE' && msg.data) {
+                            if (!joined) {
+                                joined = true;
+                                clearTimeout(pendingJoinTimer);
+                                setOnlineButtonsLoading(false);
+                                mode = 'ONLINE';
+                                roomCode = code;
+                                myAssignedNotified = false;
+                                saveRoomCode(code);
+                                showToast(`✅ Đã vào phòng ${code}!`, 'bg-emerald-400 text-slate-950');
+                            }
+                            applyIncomingOnlineState(msg.data);
+                        }
+                    });
+                    conn.on('close', () => {
+                        if (joined && mode === 'ONLINE' && roomCode === code) {
+                            showToast('⚠️ Mất kết nối với Chủ phòng!', 'bg-rose-500 text-white');
+                        }
+                    });
+                });
+
+                peer.on('error', () => {
+                    if (!joined) {
+                        clearTimeout(pendingJoinTimer);
+                        unsubscribeCurrentRoom();
+                        clearSavedRoomCode();
+                        setOnlineButtonsLoading(false);
+                        showToast(`❌ Không kết nối được tới phòng ${code}!`, 'bg-rose-500 text-white');
+                    }
+                });
+                return;
+            }
+
+            // Chế độ MQTT (tự chuyển đúng máy chủ E hoặc H khớp với mã phòng của Chủ phòng)
+            if (activeTransport !== targetTransport || !mqttClient || !onlineReady) {
+                try {
+                    const res = await probeMqttBroker(targetTransport, 7000);
+                    if (mqttClient) {
+                        try { mqttClient.end(true); } catch (e) {}
+                    }
+                    mqttClient = res.client;
+                    activeTransport = res.key;
+                    onlineReady = true;
+                    attachMqttHandlers(mqttClient, res.key);
+                    setOnlineStatus('ready', `🟢 Online (${MQTT_BROKER_MAP[res.key].label})`);
+                } catch (err) {
+                    setOnlineButtonsLoading(false);
+                    showToast(`❌ Không kết nối được máy chủ phòng ${code}. Hãy kiểm tra mạng!`, 'bg-rose-500 text-white');
+                    return;
+                }
+            }
+
+            pendingJoinCode = code;
+            pendingJoinNickname = nickname;
+            const topic = getRoomStateTopic(code);
+            subscribedTopic = topic;
+            mqttClient.subscribe(topic, { qos: 1 });
+
+            pendingJoinTimer = setTimeout(() => {
+                if (pendingJoinCode === code) {
+                    pendingJoinCode = null;
+                    pendingJoinNickname = null;
+                    unsubscribeCurrentRoom();
+                    clearSavedRoomCode();
+                    setOnlineButtonsLoading(false);
+                    showToast(`❌ Không tìm thấy phòng ${code}! Hãy kiểm tra lại mã phòng.`, 'bg-rose-500 text-white');
+                }
+            }, 6000);
+        };
+
+        function handleMqttMessage(topic, payloadStr) {
+            if (!payloadStr || !payloadStr.trim()) return;
             let data = null;
             try {
-                data = JSON.parse(rawMsg);
+                data = JSON.parse(payloadStr);
             } catch (e) {
                 return;
             }
             if (!data || !data.roomCode) return;
 
-            // Trường hợp đang chờ vào phòng (Guest vừa bấm VÀO)
+            // Trường hợp 1: Đang chờ vào phòng theo mã
             if (pendingJoinCode && topic === getRoomStateTopic(pendingJoinCode)) {
+                const code = pendingJoinCode;
+                const nickname = pendingJoinNickname || loadSavedPlayerName() || 'Kaiju Player';
                 clearTimeout(pendingJoinTimer);
-                const targetCode = pendingJoinCode;
-                const nick = pendingJoinNickname || 'Kaiju Player';
                 pendingJoinCode = null;
                 pendingJoinNickname = null;
                 setOnlineButtonsLoading(false);
 
-                if (!Array.isArray(data.lobbyPlayers)) data.lobbyPlayers = [];
-                const alreadyIn = data.lobbyPlayers.some(p => p.uid === mySessionUid) ||
-                                  (data.players || []).some(p => p.uid === mySessionUid);
-
-                if (!alreadyIn) {
-                    if (data.status !== 'LOBBY') {
-                        unsubscribeCurrentRoom();
-                        showToast('⚠️ Phòng này đã bắt đầu trận đấu rồi!', 'bg-amber-400 text-black');
-                        return;
+                if (data.status === 'LOBBY') {
+                    const list = Array.isArray(data.lobbyPlayers) ? data.lobbyPlayers : [];
+                    const alreadyIn = list.some(p => p.uid === mySessionUid);
+                    if (!alreadyIn) {
+                        if (list.length >= 7) {
+                            unsubscribeCurrentRoom();
+                            clearSavedRoomCode();
+                            showToast('⚠️ Phòng đã đủ tối đa 7 chiến binh!', 'bg-amber-400 text-black');
+                            return;
+                        }
+                        list.push({ uid: mySessionUid, name: nickname, isBot: false });
+                        data.lobbyPlayers = list;
+                        mode = 'ONLINE';
+                        roomCode = code;
+                        game = data;
+                        myAssignedNotified = false;
+                        saveRoomCode(code);
+                        publishRoomState();
+                        showScreen('screen-lobby');
+                        renderLobby();
+                        showToast(`✅ Đã vào phòng ${code}!`, 'bg-emerald-400 text-slate-950');
+                    } else {
+                        mode = 'ONLINE';
+                        roomCode = code;
+                        game = data;
+                        saveRoomCode(code);
+                        showScreen('screen-lobby');
+                        renderLobby();
+                        showToast(`✅ Đã kết nối lại phòng ${code}!`, 'bg-emerald-400 text-slate-950');
                     }
-                    if (data.lobbyPlayers.length >= 7) {
+                } else {
+                    const inMatch = Array.isArray(data.players) && data.players.some(p => p.uid === mySessionUid);
+                    if (inMatch) {
+                        mode = 'ONLINE';
+                        roomCode = code;
+                        game = data;
+                        saveRoomCode(code);
+                        applyIncomingOnlineState(data);
+                        showToast(`✅ Đã kết nối lại trận đấu phòng ${code}!`, 'bg-emerald-400 text-slate-950');
+                    } else {
                         unsubscribeCurrentRoom();
-                        showToast('⚠️ Phòng đã đủ tối đa 7 người chơi!', 'bg-rose-500 text-white');
-                        return;
+                        clearSavedRoomCode();
+                        showToast('⚠️ Phòng này đang trong trận đấu, không thể vào lúc này!', 'bg-amber-400 text-black');
                     }
-                    data.lobbyPlayers.push({ uid: mySessionUid, name: nick, isBot: false });
-                    data._ver = (data._ver || 0) + 1;
-                    mode = 'ONLINE';
-                    roomCode = targetCode;
-                    game = data;
-                    myAssignedNotified = false;
-                    saveRoomCode(targetCode);
-                    publishRoomState();
-                    showScreen('screen-lobby');
-                    renderLobby();
-                    showToast(`✅ Đã tham gia phòng ${targetCode}!`, 'bg-emerald-400 text-black');
-                    return;
                 }
-
-                // Đã có mặt trong phòng (tải lại trang / vào lại)
-                mode = 'ONLINE';
-                roomCode = targetCode;
-                myAssignedNotified = false;
-                saveRoomCode(targetCode);
-                applyIncomingOnlineState(data);
-                showToast(`🔄 Đã kết nối lại phòng ${targetCode}!`, 'bg-emerald-400 text-black');
                 return;
             }
 
-            // Nhận cập nhật trạng thái khi đang ở trong phòng
+            // Trường hợp 2: Đồng bộ trạng thái phòng đang tham gia
             if (mode === 'ONLINE' && roomCode && topic === getRoomStateTopic(roomCode)) {
-                if (game && typeof data._ver === 'number' && typeof game._ver === 'number' && data._ver < game._ver) {
-                    return;
-                }
+                if (game && data._sender === mySessionUid && data._ver === game._ver) return;
+                if (game && (data._ver || 0) < (game._ver || 0) && (data._ts || 0) < (game._ts || 0)) return;
                 applyIncomingOnlineState(data);
             }
         }
-
-        /* =========================================
-           2. DỮ LIỆU 7 QUÁI VẬT & 24 THẺ SỨC MẠNH
-           ========================================= */
-        const MONSTERS = [
-            { id: 'gigazaur', name: 'Gigazaur', emoji: '🦖', color: 'from-emerald-600 to-green-800', border: 'border-emerald-400' },
-            { id: 'cyberkitty', name: 'Cyber Kitty', emoji: '🐱', color: 'from-pink-600 to-rose-800', border: 'border-pink-400' },
-            { id: 'spacepenguin', name: 'Space Penguin', emoji: '🐧', color: 'from-sky-600 to-blue-800', border: 'border-sky-400' },
-            { id: 'alienoid', name: 'Alienoid', emoji: '👽', color: 'from-lime-600 to-teal-800', border: 'border-lime-400' },
-            { id: 'mekadragon', name: 'Meka Dragon', emoji: '🐉', color: 'from-red-600 to-orange-800', border: 'border-red-400' },
-            { id: 'theking', name: 'The King', emoji: '🦍', color: 'from-amber-600 to-yellow-800', border: 'border-amber-400' },
-            { id: 'kraken', name: 'Kraken', emoji: '🐙', color: 'from-purple-600 to-indigo-800', border: 'border-purple-400' }
-        ];
-
-        const POWER_CARDS = [
-            // Thẻ Dùng Ngay (DISCARD)
-            { id: 'apartment', name: 'Chung Cư Đổ Sập', cost: 5, type: 'DISCARD', desc: '+3 ⭐ ngay lập tức.', effect: 'vp3' },
-            { id: 'commuter', name: 'Tàu Điện Ngầm', cost: 4, type: 'DISCARD', desc: '+2 ⭐ ngay lập tức.', effect: 'vp2' },
-            { id: 'cornerstore', name: 'Cửa Hàng Tiện Lợi', cost: 3, type: 'DISCARD', desc: '+1 ⭐ ngay lập tức.', effect: 'vp1' },
-            { id: 'skyscraper', name: 'Tháp Chọc Trời', cost: 6, type: 'DISCARD', desc: '+4 ⭐ ngay lập tức.', effect: 'vp4' },
-            { id: 'heal2', name: 'Trạm Y Tế Dã Chiến', cost: 3, type: 'DISCARD', desc: 'Hồi ngay +2 ❤️ (kể cả trong Tokyo).', effect: 'heal2' },
-            { id: 'energize', name: 'Trạm Biến Áp', cost: 8, type: 'DISCARD', desc: 'Nhận ngay +9 ⚡.', effect: 'energy9' },
-            { id: 'tank', name: 'Xe Tăng Tấn Công', cost: 4, type: 'DISCARD', desc: '+4 ⭐ nhưng bạn tự mất -3 ❤️.', effect: 'tank' },
-            { id: 'nuclear', name: 'Nhà Máy Hạt Nhân', cost: 6, type: 'DISCARD', desc: '+2 ⭐ và hồi ngay +3 ❤️.', effect: 'nuclear' },
-            { id: 'highalt', name: 'Đánh Bom Tầm Cao', cost: 4, type: 'DISCARD', desc: 'TẤT CẢ quái vật khác mất -3 ❤️!', effect: 'bombAll3' },
-            { id: 'gasrefinery', name: 'Nổ Nhà Máy Khí', cost: 6, type: 'DISCARD', desc: '+2 ⭐ và mọi quái vật khác mất -3 ❤️.', effect: 'gasRefinery' },
-            { id: 'evacuation', name: 'Lệnh Sơ Tán', cost: 7, type: 'DISCARD', desc: 'Tất cả quái vật khác bị trừ -5 ⭐!', effect: 'evacuate' },
-            { id: 'jetfighters', name: 'Tiêm Kích Đánh Chặn', cost: 5, type: 'DISCARD', desc: '+5 ⭐ nhưng bạn tự mất -4 ❤️.', effect: 'jets' },
-
-            // Thẻ Duy Trì (KEEP)
-            { id: 'extrahead', name: 'Thêm Đầu', cost: 7, type: 'KEEP', desc: 'Duy trì: Luôn được tung thêm +1 viên xúc xắc (7 viên).' },
-            { id: 'giantbrain', name: 'Não Khổng Lồ', cost: 5, type: 'KEEP', desc: 'Duy trì: Có thêm +1 lần tung lại mỗi lượt (4 lần).' },
-            { id: 'acidattack', name: 'Tấn Công Axit', cost: 6, type: 'KEEP', desc: 'Duy trì: Gây thêm +1 sát thương mỗi lượt có tung 🐾.' },
-            { id: 'armorplating', name: 'Giáp Sắt Dày', cost: 4, type: 'KEEP', desc: 'Duy trì: Miễn nhiễm hoàn toàn đòn đánh chỉ có 1 sát thương.' },
-            { id: 'spikedtail', name: 'Đuôi Gai Nhọn', cost: 5, type: 'KEEP', desc: 'Duy trì: Gây thêm +1 sát thương khi tấn công bằng 🐾.' },
-            { id: 'urbavore', name: 'Kẻ Phàm Ăn Đô Thị', cost: 4, type: 'KEEP', desc: 'Duy trì: Đầu lượt ở Tokyo nhận +3⭐ thay vì +2⭐, và +1 sát thương khi ở Tokyo.' },
-            { id: 'evenbigger', name: 'Khổng Lồ Hóa', cost: 4, type: 'KEEP', desc: 'Duy trì: Tăng máu tối đa lên 12 ❤️ và hồi ngay +2 ❤️.' },
-            { id: 'friendchildren', name: 'Bạn Của Trẻ Em', cost: 3, type: 'KEEP', desc: 'Duy trì: Khi nhận ⚡ từ xúc xắc, luôn được cộng thêm +1⚡.' },
-            { id: 'regeneration', name: 'Siêu Tái Tạo', cost: 4, type: 'KEEP', desc: 'Duy trì: Khi hồi máu bằng ❤️, được hồi thêm +1❤️.' },
-            { id: 'alienmetabolism', name: 'Trao Đổi Chất Dị Nhân', cost: 3, type: 'KEEP', desc: 'Duy trì: Giảm 1⚡ giá mua mọi Thẻ Sức Mạnh (tối thiểu 1⚡).' },
-            { id: 'herbivore', name: 'Quái Vật Ăn Cỏ', cost: 5, type: 'KEEP', desc: 'Duy trì: Nhận +1⭐ cuối lượt nếu bạn không gây sát thương cho ai.' },
-            { id: 'burrowing', name: 'Đào Hầm Đột Kích', cost: 5, type: 'KEEP', desc: 'Duy trì: +1 sát thương lên kẻ ở Tokyo; khi rút khỏi Tokyo gây 1 sát thương lên kẻ tấn công.' }
-        ];
-
-        const DICE_FACES = ['1', '2', '3', 'ENERGY', 'HEAL', 'CLAW'];
-
-        /* =========================================
-           3. ÂM THANH (TONE.JS) & HIỆU ỨNG RUNG/CHỚP ĐỎ
-           ========================================= */
-        function playTone(type) {
-            if (!soundEnabled) return;
-            try {
-                if (typeof Tone === 'undefined') return;
-                if (Tone.context.state !== 'running') Tone.start();
-                if (!synth) {
-                    synth = new Tone.PolySynth(Tone.Synth, {
-                        oscillator: { type: 'triangle' },
-                        envelope: { attack: 0.01, decay: 0.12, sustain: 0.05, release: 0.15 }
-                    }).toDestination();
-                }
-                const now = Tone.now();
-                if (type === 'roll') {
-                    synth.triggerAttackRelease(['C4', 'E4', 'G4'], '16n', now);
-                } else if (type === 'hit') {
-                    synth.triggerAttackRelease(['C2', 'F#2'], '8n', now);
-                } else if (type === 'buy') {
-                    synth.triggerAttackRelease(['E5', 'B5'], '16n', now);
-                } else if (type === 'tick') {
-                    synth.triggerAttackRelease('A5', '32n', now);
-                } else if (type === 'win') {
-                    synth.triggerAttackRelease('C5', '8n', now);
-                    synth.triggerAttackRelease('E5', '8n', now + 0.12);
-                    synth.triggerAttackRelease('G5', '8n', now + 0.24);
-                    synth.triggerAttackRelease('C6', '4n', now + 0.36);
-                }
-            } catch (e) {}
-        }
-
-        window.toggleSound = function () {
-            soundEnabled = !soundEnabled;
-            const btn = document.getElementById('btn-sound-toggle');
-            if (btn) btn.textContent = soundEnabled ? '🔊' : '🔇';
-        };
 
         // Hiệu ứng bị đánh: mất N máu -> chớp đỏ N nhịp, rung màn hình N nhịp, rung điện thoại N nhịp
         function triggerDamageFeedback(damageAmount, targetPlayerId) {
@@ -1326,153 +1842,6 @@
                 list.classList.toggle('max-h-60', logExpanded);
             }
             if (btn) btn.textContent = logExpanded ? '⤡ Thu gọn' : '⤢ Mở rộng';
-        };
-
-        /* =========================================
-           5. QUẢN LÝ PHÒNG ONLINE (QUA WEBSOCKET RELAY)
-           ========================================= */
-        function generateRoomCode() {
-            const chars = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
-            let code = '';
-            for (let i = 0; i < 6; i++) code += chars[Math.floor(Math.random() * chars.length)];
-            return code;
-        }
-
-        function unsubscribeCurrentRoom() {
-            if (mqttClient && subscribedTopic) {
-                try { mqttClient.unsubscribe(subscribedTopic); } catch (e) {}
-            }
-            subscribedTopic = null;
-        }
-
-        function publishRoomState() {
-            if (mode !== 'ONLINE' || !roomCode || !game || !mqttClient || !onlineReady) return;
-            try {
-                game._ver = (game._ver || 0) + 1;
-                game._ts = Date.now();
-                const topic = getRoomStateTopic(roomCode);
-                const payload = JSON.stringify(sanitizePayload(game));
-                mqttClient.publish(topic, payload, { qos: 1, retain: true });
-            } catch (err) {
-                console.error("Publish state error:", err);
-                showToast('⚠️ Không gửi được dữ liệu phòng, đang thử kết nối lại...', 'bg-rose-500 text-white');
-            }
-        }
-
-        function applyIncomingOnlineState(data) {
-            game = data;
-            if (game.status === 'LOBBY') {
-                showScreen('screen-lobby');
-                renderLobby();
-            } else {
-                showScreen('screen-game');
-                handleIncomingOnlineState();
-            }
-        }
-
-        window.createOnlineRoom = function () {
-            if (!onlineReady || !mqttClient) {
-                showToast('🟡 Đang kết nối máy chủ mạng, vui lòng thử lại sau 2 giây...', 'bg-amber-400 text-black');
-                initOnlineTransport(currentBrokerIndex);
-                return;
-            }
-
-            const nickname = document.getElementById('player-nickname').value.trim() || loadSavedPlayerName() || 'Kaiju Master';
-            savePlayerName(nickname);
-            document.getElementById('player-nickname').value = nickname;
-
-            const newCode = generateRoomCode();
-            unsubscribeCurrentRoom();
-
-            const initialRoom = {
-                roomCode: newCode,
-                hostUid: mySessionUid,
-                status: 'LOBBY',
-                createdAt: Date.now(),
-                _ver: 1,
-                lobbyPlayers: [
-                    { uid: mySessionUid, name: nickname, isBot: false }
-                ],
-                turnNumber: 1,
-                currentPlayerIdx: 0,
-                phase: 'ROLL',
-                players: [],
-                tokyoCity: null,
-                tokyoBay: null,
-                bayOpen: false,
-                dice: [],
-                rollsLeft: 3,
-                hasRolledOnce: false,
-                pendingYieldQueue: [],
-                pendingAttackerId: null,
-                deck: [],
-                discardPile: [],
-                shop: [],
-                logs: [],
-                lastHitEvent: null,
-                winnerInfo: null,
-                turnDeadline: null,
-                yieldDeadline: null,
-                autoEndAfterResolve: false,
-                dealtDamageThisTurn: false
-            };
-
-            mode = 'ONLINE';
-            roomCode = newCode;
-            game = initialRoom;
-            myAssignedNotified = false;
-            saveRoomCode(newCode);
-
-            const topic = getRoomStateTopic(newCode);
-            subscribedTopic = topic;
-            mqttClient.subscribe(topic, { qos: 1 }, () => {
-                publishRoomState();
-            });
-
-            showScreen('screen-lobby');
-            renderLobby();
-            showToast(`✨ Đã tạo phòng ${newCode}! Chia sẻ mã hoặc link cho bạn bè.`, 'bg-cyan-400 text-slate-950');
-        };
-
-        window.joinOnlineRoom = function () {
-            if (!onlineReady || !mqttClient) {
-                showToast('🟡 Đang kết nối máy chủ mạng, vui lòng thử lại sau 2 giây...', 'bg-amber-400 text-black');
-                initOnlineTransport(currentBrokerIndex);
-                return;
-            }
-
-            const rawInput = document.getElementById('join-room-input').value;
-            const code = extractRoomCode(rawInput);
-            if (code.length < 4) {
-                showToast('⚠️ Vui lòng nhập mã phòng 6 ký tự hợp lệ!', 'bg-amber-400 text-black');
-                return;
-            }
-            document.getElementById('join-room-input').value = code;
-
-            const nickname = document.getElementById('player-nickname').value.trim() || loadSavedPlayerName() || 'Kaiju Player';
-            savePlayerName(nickname);
-            document.getElementById('player-nickname').value = nickname;
-
-            unsubscribeCurrentRoom();
-            clearTimeout(pendingJoinTimer);
-            pendingJoinCode = code;
-            pendingJoinNickname = nickname;
-            setOnlineButtonsLoading(true, '⏳...', '✨ TẠO PHÒNG MỚI');
-
-            const topic = getRoomStateTopic(code);
-            subscribedTopic = topic;
-            mqttClient.subscribe(topic, { qos: 1 });
-
-            pendingJoinTimer = setTimeout(() => {
-                if (pendingJoinCode === code) {
-                    pendingJoinCode = null;
-                    pendingJoinNickname = null;
-                    unsubscribeCurrentRoom();
-                    clearSavedRoomCode();
-                    setOnlineButtonsLoading(false);
-                    showToast(`❌ Không tìm thấy phòng ${code}! Hãy kiểm tra lại mã phòng.`, 'bg-rose-500 text-white');
-                }
-            }, 4500);
         };
 
         function renderLobby() {
@@ -2755,7 +3124,7 @@
             }
 
             renderOfflineSelector();
-            initOnlineTransport(0);
+            initOnlineTransport();
             startCountdownLoop();
         };
     </script>
