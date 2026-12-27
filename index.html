@@ -8,7 +8,9 @@
     <script src="https://cdn.tailwindcss.com"></script>
     <!-- Tone.js cho hiệu ứng âm thanh -->
     <script src="https://cdnjs.cloudflare.com/ajax/libs/tone/14.8.49/Tone.js"></script>
-    <!-- PeerJS cho kết nối P2P tự động khi không có Firebase -->
+    <!-- MQTT over WebSocket cho kết nối Online xuyên mọi mạng 4G/WiFi -->
+    <script src="https://cdn.jsdelivr.net/npm/mqtt@5.10.1/dist/mqtt.min.js"></script>
+    <!-- PeerJS dự phòng cuối cùng -->
     <script src="https://unpkg.com/peerjs@1.5.4/dist/peerjs.min.js"></script>
     <!-- Google Fonts: Bangers & Be Vietnam Pro -->
     <link rel="preconnect" href="https://fonts.googleapis.com">
@@ -624,10 +626,10 @@
         import { initializeFirestore, getFirestore, doc, getDoc, setDoc, onSnapshot } from "https://www.gstatic.com/firebasejs/11.6.1/firebase-firestore.js";
 
         /* =========================================
-           1. HỆ THỐNG KẾT NỐI ONLINE TỰ ĐỘNG (FIREBASE + PEERJS P2P)
+           1. HỆ THỐNG KẾT NỐI ONLINE TỰ ĐỘNG (FIREBASE + MQTT WSS RELAY + PEERJS)
            ========================================= */
         const appId = typeof __app_id !== 'undefined' && __app_id ? __app_id : 'default-app-id';
-        let transportMode = 'NONE'; // 'FIREBASE' hoặc 'PEERJS'
+        let transportMode = 'NONE'; // 'FIREBASE', 'MQTT', hoặc 'PEERJS'
         let app = null;
         let db = null;
         let auth = null;
@@ -636,7 +638,17 @@
         let authPromise = null;
         let authListenerAttached = false;
 
-        // Trạng thái PeerJS P2P (dự phòng tự động không cần cấu hình)
+        // Trạng thái MQTT over WebSocket (xuyên 4G/5G/WiFi, không bị chặn NAT)
+        const MQTT_BROKERS = [
+            'wss://broker.emqx.io:8084/mqtt',
+            'wss://broker.hivemq.com:8884/mqtt'
+        ];
+        const MQTT_TOPIC_PREFIX = 'kot_vn_2026_v3';
+        let mqttClient = null;
+        let mqttActiveTopics = [];
+        let mqttJoinCallback = null;
+
+        // Trạng thái PeerJS P2P (dự phòng cuối cùng)
         const storedUid = (() => {
             try {
                 let u = sessionStorage.getItem('kot_peer_uid');
@@ -656,16 +668,13 @@
                 iceServers: [
                     { urls: 'stun:stun.l.google.com:19302' },
                     { urls: 'stun:stun1.l.google.com:19302' },
-                    { urls: 'stun:stun2.l.google.com:19302' },
-                    { urls: 'stun:stun3.l.google.com:19302' },
-                    { urls: 'stun:stun4.l.google.com:19302' },
                     { urls: 'stun:global.stun.twilio.com:3478' }
                 ]
             }
         };
         let peerInstance = null;
-        let peerHostConns = []; // Danh sách kết nối khách (chỉ dùng khi là Host)
-        let peerGuestConn = null; // Kết nối tới Host (chỉ dùng khi là Khách)
+        let peerHostConns = [];
+        let peerGuestConn = null;
         let joinTimeoutTimer = null;
         let initEnginePromise = null;
 
@@ -685,7 +694,6 @@
         function extractRoomCode(rawInput) {
             if (!rawInput) return '';
             const trimmed = rawInput.trim();
-            // Hỗ trợ dán cả link mời ?room=XXXXXX
             const match = trimmed.match(/[?&]room=([A-Za-z0-9]+)/i);
             const code = match ? match[1] : trimmed;
             return code.replace(/[^A-Za-z0-9]/g, '').toUpperCase().slice(0, 6);
@@ -714,6 +722,165 @@
             return null;
         }
 
+        function connectMqttBroker(brokerUrl) {
+            return new Promise((resolve, reject) => {
+                if (typeof mqtt === 'undefined') {
+                    reject(new Error('mqtt-lib-missing'));
+                    return;
+                }
+                let settled = false;
+                const client = mqtt.connect(brokerUrl, {
+                    clientId: `kot_${peerClientUid}_${Math.random().toString(16).slice(2, 6)}`,
+                    clean: true,
+                    connectTimeout: 5000,
+                    reconnectPeriod: 2000,
+                    keepalive: 30
+                });
+
+                const timer = setTimeout(() => {
+                    if (!settled) {
+                        settled = true;
+                        try { client.end(true); } catch (e) {}
+                        reject(new Error('mqtt-timeout'));
+                    }
+                }, 5500);
+
+                client.on('connect', () => {
+                    if (!settled) {
+                        settled = true;
+                        clearTimeout(timer);
+                        resolve(client);
+                    } else {
+                        // Tự động đăng ký lại topic khi mạng phục hồi
+                        setOnlineStatus('ready', '🟢 Sẵn sàng Online');
+                        mqttActiveTopics.forEach(t => {
+                            try { client.subscribe(t, { qos: 1 }); } catch (e) {}
+                        });
+                    }
+                });
+
+                client.on('reconnect', () => {
+                    if (settled) setOnlineStatus('connecting', '🟡 Đang kết nối lại...');
+                });
+
+                client.on('error', (err) => {
+                    if (!settled) {
+                        settled = true;
+                        clearTimeout(timer);
+                        try { client.end(true); } catch (e) {}
+                        reject(err);
+                    }
+                });
+            });
+        }
+
+        function setupMqttMessageRouter(client) {
+            client.on('message', (topic, payload) => {
+                if (mode !== 'ONLINE' || !roomCode) return;
+                const str = payload ? payload.toString() : '';
+                if (!str) return;
+                let msg = null;
+                try { msg = JSON.parse(str); } catch (e) { return; }
+
+                const stateTopic = `${MQTT_TOPIC_PREFIX}/room/${roomCode}/state`;
+                const cmdTopic = `${MQTT_TOPIC_PREFIX}/room/${roomCode}/cmd`;
+
+                // 1. Luồng Host nhận lệnh từ Guest qua cmdTopic
+                if (topic === cmdTopic && isHost() && game) {
+                    if (msg.type === 'JOIN' && msg.player) {
+                        if (!Array.isArray(game.lobbyPlayers)) game.lobbyPlayers = [];
+                        const exists = game.lobbyPlayers.some(p => p.uid === msg.player.uid) ||
+                                       (game.players || []).some(p => p.uid === msg.player.uid);
+                        if (game.status !== 'LOBBY' && !exists) {
+                            publishMqtt(stateTopic, { type: 'REJECT', targetUid: msg.player.uid, message: 'Phòng này đã bắt đầu trận đấu rồi!' }, false);
+                            return;
+                        }
+                        if (!exists) {
+                            if (game.lobbyPlayers.length >= 7) {
+                                publishMqtt(stateTopic, { type: 'REJECT', targetUid: msg.player.uid, message: 'Phòng đã đủ tối đa 7 người chơi!' }, false);
+                                return;
+                            }
+                            game.lobbyPlayers.push(msg.player);
+                        }
+                        broadcastMqttState();
+                    } else if (msg.type === 'STATE_UPDATE' && msg.game) {
+                        game = msg.game;
+                        broadcastMqttState();
+                    } else if (msg.type === 'CHAT' && msg.text) {
+                        addLog(msg.text, 'text-cyan-300 font-bold');
+                        broadcastMqttState();
+                    }
+                    return;
+                }
+
+                // 2. Luồng Guest nhận trạng thái từ Host qua stateTopic
+                if (topic === stateTopic) {
+                    if (msg.type === 'REJECT' && msg.targetUid === getMyUid()) {
+                        if (mqttJoinCallback) mqttJoinCallback({ error: msg.message });
+                        return;
+                    }
+                    if (msg.type === 'CLOSED') {
+                        if (!isHost()) {
+                            showToast('⚠️ Chủ phòng đã đóng phòng.', 'bg-rose-500 text-white');
+                            exitToHome();
+                        }
+                        return;
+                    }
+                    if (msg.type === 'STATE' && msg.game) {
+                        if (mqttJoinCallback) {
+                            const cb = mqttJoinCallback;
+                            cb({ state: msg.game });
+                        }
+                        if (!isHost()) {
+                            // Tránh gói tin cũ ghi đè gói mới
+                            if (game && game.roomCode === msg.game.roomCode && msg.game._rev && game._rev && msg.game._rev < game._rev) {
+                                return;
+                            }
+                            applyIncomingOnlineState(msg.game);
+                        }
+                    }
+                }
+            });
+        }
+
+        function publishMqtt(topic, dataObj, retain = false) {
+            if (!mqttClient || !mqttClient.connected) return;
+            try {
+                const payload = dataObj === '' ? '' : JSON.stringify(sanitizeForFirestore(dataObj));
+                mqttClient.publish(topic, payload, { qos: 1, retain });
+            } catch (e) {
+                console.error('MQTT publish error:', e);
+            }
+        }
+
+        function subscribeMqttTopics(topics) {
+            unsubscribeAllMqttTopics();
+            if (!mqttClient) return;
+            mqttActiveTopics = [...topics];
+            topics.forEach(t => {
+                try { mqttClient.subscribe(t, { qos: 1 }); } catch (e) {}
+            });
+        }
+
+        function unsubscribeAllMqttTopics() {
+            if (mqttClient && mqttActiveTopics.length > 0) {
+                mqttActiveTopics.forEach(t => {
+                    try { mqttClient.unsubscribe(t); } catch (e) {}
+                });
+            }
+            mqttActiveTopics = [];
+            mqttJoinCallback = null;
+        }
+
+        function broadcastMqttState() {
+            if (!game || !roomCode) return;
+            game._rev = (game._rev || 0) + 1;
+            const clean = sanitizeForFirestore(game);
+            const stateTopic = `${MQTT_TOPIC_PREFIX}/room/${roomCode}/state`;
+            publishMqtt(stateTopic, { type: 'STATE', game: clean }, true);
+            applyIncomingOnlineState(clean);
+        }
+
         async function initOnlineEngine() {
             if (onlineReady) return true;
             if (initEnginePromise) return initEnginePromise;
@@ -722,6 +889,7 @@
                 setOnlineStatus('connecting', '🟡 Đang kết nối...');
                 const firebaseConfig = resolveFirebaseConfig();
 
+                // Tầng 1: Firebase (nếu môi trường có sẵn)
                 if (firebaseConfig) {
                     try {
                         app = getApps().length > 0 ? getApp() : initializeApp(firebaseConfig);
@@ -753,11 +921,26 @@
                         setOnlineStatus('ready', '🟢 Sẵn sàng Online');
                         return true;
                     } catch (err) {
-                        console.warn("Firebase fallback to PeerJS:", err);
+                        console.warn("Firebase fallback to MQTT:", err);
                     }
                 }
 
-                // Tự động chuyển sang PeerJS P2P khi không có __firebase_config
+                // Tầng 2: MQTT over WebSocket (xuyên mọi mạng 4G/5G/WiFi)
+                for (const url of MQTT_BROKERS) {
+                    try {
+                        const client = await connectMqttBroker(url);
+                        mqttClient = client;
+                        setupMqttMessageRouter(client);
+                        transportMode = 'MQTT';
+                        onlineReady = true;
+                        setOnlineStatus('ready', '🟢 Sẵn sàng Online');
+                        return true;
+                    } catch (err) {
+                        console.warn(`MQTT broker ${url} failed:`, err);
+                    }
+                }
+
+                // Tầng 3: PeerJS P2P dự phòng cuối cùng
                 if (typeof Peer !== 'undefined') {
                     transportMode = 'PEERJS';
                     onlineReady = true;
@@ -766,7 +949,7 @@
                 }
 
                 onlineReady = false;
-                setOnlineStatus('connecting', '🟡 Đang kết nối...');
+                setOnlineStatus('error', '🔴 Lỗi kết nối');
                 return false;
             })();
 
@@ -1095,6 +1278,17 @@
             if (mode !== 'ONLINE' || !roomCode || !game) return;
             const clean = sanitizeForFirestore(game);
 
+            if (transportMode === 'MQTT') {
+                if (isHost()) {
+                    broadcastMqttState();
+                } else {
+                    const cmdTopic = `${MQTT_TOPIC_PREFIX}/room/${roomCode}/cmd`;
+                    publishMqtt(cmdTopic, { type: 'STATE_UPDATE', game: clean, senderUid: getMyUid() }, false);
+                    applyIncomingOnlineState(clean);
+                }
+                return;
+            }
+
             if (transportMode === 'PEERJS') {
                 if (isHost()) {
                     broadcastPeerState();
@@ -1119,9 +1313,11 @@
 
         window.createOnlineRoom = async function () {
             if (!onlineReady) {
+                setOnlineButtonsLoading(true, 'VÀO', '🟡 Đang kết nối...');
                 const ok = await initOnlineEngine();
+                setOnlineButtonsLoading(false);
                 if (!ok) {
-                    showToast('⚠️ Đang kết nối máy chủ Online, vui lòng thử lại sau giây lát!', 'bg-amber-400 text-black');
+                    showToast('⚠️ Không thể kết nối máy chủ Online, vui lòng kiểm tra mạng và thử lại!', 'bg-rose-500 text-white');
                     return;
                 }
             }
@@ -1136,6 +1332,7 @@
                 roomCode: roomCode,
                 hostUid: myUid,
                 status: 'LOBBY',
+                _rev: 1,
                 lobbyPlayers: [
                     { uid: myUid, name: nickname, isBot: false }
                 ],
@@ -1161,6 +1358,25 @@
                 yieldDeadline: null,
                 autoEndAfterResolve: false
             };
+
+            if (transportMode === 'MQTT') {
+                if (!mqttClient || !mqttClient.connected) {
+                    onlineReady = false;
+                    const ok = await initOnlineEngine();
+                    if (!ok || transportMode !== 'MQTT') {
+                        mode = 'OFFLINE';
+                        roomCode = null;
+                        showToast('❌ Mất kết nối máy chủ, vui lòng bấm thử lại!', 'bg-rose-500 text-white');
+                        return;
+                    }
+                }
+                const cmdTopic = `${MQTT_TOPIC_PREFIX}/room/${roomCode}/cmd`;
+                subscribeMqttTopics([cmdTopic]);
+                game = initialRoom;
+                broadcastMqttState();
+                showToast(`✨ Đã tạo phòng ${roomCode}! Chia sẻ mã hoặc link cho bạn bè.`, 'bg-cyan-400 text-slate-950');
+                return;
+            }
 
             if (transportMode === 'PEERJS') {
                 cleanupPeer();
@@ -1264,9 +1480,11 @@
 
         window.joinOnlineRoom = async function () {
             if (!onlineReady) {
+                setOnlineButtonsLoading(true, '⏳...', '✨ TẠO PHÒNG MỚI');
                 const ok = await initOnlineEngine();
+                setOnlineButtonsLoading(false);
                 if (!ok) {
-                    showToast('⚠️ Đang kết nối máy chủ Online, vui lòng thử lại!', 'bg-amber-400 text-black');
+                    showToast('⚠️ Không thể kết nối máy chủ Online, vui lòng kiểm tra mạng!', 'bg-rose-500 text-white');
                     return;
                 }
             }
@@ -1279,6 +1497,81 @@
             }
             document.getElementById('join-room-input').value = code;
             const nickname = document.getElementById('player-nickname').value.trim() || 'Kaiju Player';
+
+            if (transportMode === 'MQTT') {
+                if (!mqttClient || !mqttClient.connected) {
+                    onlineReady = false;
+                    const ok = await initOnlineEngine();
+                    if (!ok || transportMode !== 'MQTT') {
+                        showToast('❌ Mất kết nối máy chủ, vui lòng bấm thử lại!', 'bg-rose-500 text-white');
+                        return;
+                    }
+                }
+
+                mode = 'ONLINE';
+                roomCode = code;
+                myAssignedNotified = false;
+                let joinedConfirmed = false;
+                let joinReqSent = false;
+                setOnlineButtonsLoading(true, '⏳...', '✨ TẠO PHÒNG MỚI');
+                showToast(`🟡 Đang tìm phòng ${code}...`, 'bg-amber-400 text-black');
+
+                const stateTopic = `${MQTT_TOPIC_PREFIX}/room/${code}/state`;
+                const cmdTopic = `${MQTT_TOPIC_PREFIX}/room/${code}/cmd`;
+
+                const failMqttJoin = (msg) => {
+                    if (joinedConfirmed) return;
+                    if (joinTimeoutTimer) { clearTimeout(joinTimeoutTimer); joinTimeoutTimer = null; }
+                    unsubscribeAllMqttTopics();
+                    setOnlineButtonsLoading(false);
+                    mode = 'OFFLINE';
+                    roomCode = null;
+                    showToast(msg, 'bg-rose-500 text-white');
+                };
+
+                joinTimeoutTimer = setTimeout(() => {
+                    failMqttJoin(`❌ Không tìm thấy phòng "${code}"! Hãy kiểm tra lại mã phòng.`);
+                }, 8000);
+
+                mqttJoinCallback = (res) => {
+                    if (res.error) {
+                        failMqttJoin(`⚠️ ${res.error}`);
+                        return;
+                    }
+                    if (res.state) {
+                        const myUid = getMyUid();
+                        const inLobby = (res.state.lobbyPlayers || []).some(p => p.uid === myUid);
+                        const inMatch = (res.state.players || []).some(p => p.uid === myUid);
+
+                        if (inLobby || inMatch) {
+                            joinedConfirmed = true;
+                            mqttJoinCallback = null;
+                            if (joinTimeoutTimer) { clearTimeout(joinTimeoutTimer); joinTimeoutTimer = null; }
+                            setOnlineButtonsLoading(false);
+                            showToast(`✅ Đã tham gia phòng ${code}!`, 'bg-emerald-400 text-black');
+                        } else if (!joinReqSent) {
+                            joinReqSent = true;
+                            publishMqtt(cmdTopic, {
+                                type: 'JOIN',
+                                player: { uid: myUid, name: nickname, isBot: false }
+                            }, false);
+                        }
+                    }
+                };
+
+                subscribeMqttTopics([stateTopic]);
+                // Gửi yêu cầu tham gia luôn sau 400ms phòng trường hợp Host vừa tạo xong
+                setTimeout(() => {
+                    if (!joinedConfirmed && !joinReqSent && mode === 'ONLINE' && roomCode === code) {
+                        joinReqSent = true;
+                        publishMqtt(cmdTopic, {
+                            type: 'JOIN',
+                            player: { uid: getMyUid(), name: nickname, isBot: false }
+                        }, false);
+                    }
+                }, 400);
+                return;
+            }
 
             if (transportMode === 'PEERJS') {
                 cleanupPeer();
@@ -2507,7 +2800,13 @@
             if (mode !== 'ONLINE' || !game) return;
             const me = getMyPlayer();
             const sender = me ? `${me.emoji} ${me.playerName}` : 'Người chơi';
-            addLog(`💬 ${sender}: ${text}`, 'text-cyan-300 font-bold');
+            const formatted = `💬 ${sender}: ${text}`;
+            if (transportMode === 'MQTT' && !isHost()) {
+                const cmdTopic = `${MQTT_TOPIC_PREFIX}/room/${roomCode}/cmd`;
+                publishMqtt(cmdTopic, { type: 'CHAT', text: formatted }, false);
+                return;
+            }
+            addLog(formatted, 'text-cyan-300 font-bold');
             await syncGameToFirestore();
         };
 
@@ -2817,7 +3116,17 @@
             clearTimeout(botTimer);
             isAutoHandlingTimeout = false;
             isAutoHandlingYield = false;
+            if (joinTimeoutTimer) { clearTimeout(joinTimeoutTimer); joinTimeoutTimer = null; }
+            setOnlineButtonsLoading(false);
             if (roomUnsubscribe) { roomUnsubscribe(); roomUnsubscribe = null; }
+            if (transportMode === 'MQTT' && roomCode) {
+                if (isHost() && game) {
+                    const stateTopic = `${MQTT_TOPIC_PREFIX}/room/${roomCode}/state`;
+                    publishMqtt(stateTopic, { type: 'CLOSED' }, false);
+                    publishMqtt(stateTopic, '', true); // Xóa retained state của phòng cũ
+                }
+                unsubscribeAllMqttTopics();
+            }
             cleanupPeer();
             roomCode = null;
             game = null;
